@@ -4,7 +4,7 @@
 # Keep the upstream static and shared outputs for the signed clang/ld64 packaging step.
 #
 diff --git a/packages/native/build.zig b/packages/native/build.zig
-index 0897ad6..4ded513 100644
+index 0897ad6..2878e85 100644
 --- a/packages/native/build.zig
 +++ b/packages/native/build.zig
 @@ -20,6 +20,7 @@ const SUPPORTED_TARGETS = [_]SupportedTarget{
@@ -189,7 +189,7 @@ index 0897ad6..4ded513 100644
          .linux => {
              module.linkSystemLibrary("dl", .{});
              module.linkSystemLibrary("pthread", .{});
-@@ -458,15 +553,61 @@ fn addNativeAudioDependencies(
+@@ -458,15 +553,60 @@ fn addNativeAudioDependencies(
      }
  }
  
@@ -210,11 +210,7 @@ index 0897ad6..4ded513 100644
 +    if (target.result.os.tag.isDarwin()) flags = appendCFlags(b, flags, &.{"-DFLT_MAX=__FLT_MAX__"});
 +
 +    if (target.result.os.tag == .ios) {
-+        // Zig 0.16.0 cannot build its bundled libc++ for aarch64-ios (its libc++ sub-build gets no
-+        // libc headers and fails in __mbstate_t.h), and mixing the SDK libc++ headers with Zig's
-+        // bundled Darwin libc headers fails on C23 ::nullptr_t. Hybrid: compile the C++ sources
-+        // with Zig's bundled libc++ *headers* (self-consistent with Zig's libc headers) but link
-+        // the iPhoneOS SDK's libc++/libc++abi stubs, so no bundled libc++ sub-build is created.
++        // Use Zig's C++ headers with its C headers and link the SDK's system C++ runtime.
 +        module.link_libcpp = false;
 +        var libcxx_include_flags: []const []const u8 = &.{};
 +        if (std.fs.path.dirname(b.graph.zig_exe)) |zig_root| {
@@ -244,7 +240,10 @@ index 0897ad6..4ded513 100644
 +            "-D_LIBCPP_HAS_WIDE_CHARACTERS",
 +            "-D_LIBCPP_HAS_NO_STD_MODULES",
 +            "-D_LIBCPP_PSTL_BACKEND_SERIAL",
-+            "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_NONE",
++            // Zig 0.17 passes the assertion setting in place of a generated __config_site.
++            "-D_LIBCPP_ASSERTION_SEMANTIC_DEFAULT=_LIBCPP_ASSERTION_SEMANTIC_IGNORE",
++            // Zig passes -fno-semantic-interposition to Clang, which ignores it on Darwin.
++            "-Wno-unused-command-line-argument",
 +        }), flags);
 +    } else {
 +        module.link_libcpp = true;
@@ -254,7 +253,7 @@ index 0897ad6..4ded513 100644
      module.addIncludePath(yoga_dep.path(""));
      module.addCSourceFiles(.{
          .root = yoga_dep.path(""),
-@@ -489,11 +630,17 @@ fn ghosttyVtAvailable(target: std.Build.ResolvedTarget) bool {
+@@ -489,11 +629,17 @@ fn ghosttyVtAvailable(target: std.Build.ResolvedTarget) bool {
      };
  }
  
@@ -272,7 +271,7 @@ index 0897ad6..4ded513 100644
  ) void {
      const miniaudio_translate = b.addTranslateC(.{
          .root_source_file = b.path("src/vendor/miniaudio/miniaudio.h"),
-@@ -511,7 +658,12 @@ fn addTranslatedCImports(
+@@ -511,7 +657,12 @@ fn addTranslatedCImports(
      });
      yoga_translate.addIncludePath(yoga_dep.path(""));
      module.addImport("yoga", yoga_translate.createModule());
@@ -286,7 +285,7 @@ index 0897ad6..4ded513 100644
  }
  
  fn addContextABIHeader(
-@@ -519,12 +671,14 @@ fn addContextABIHeader(
+@@ -519,12 +670,14 @@ fn addContextABIHeader(
      module: *std.Build.Module,
      optimize: std.lang.Optimize,
      target: std.Build.ResolvedTarget,
@@ -301,7 +300,7 @@ index 0897ad6..4ded513 100644
      module.addImport("context_abi_c", header.createModule());
  }
  
-@@ -545,9 +699,10 @@ fn applyDependencies(
+@@ -545,9 +698,10 @@ fn applyDependencies(
      optimize: std.lang.Optimize,
      target: std.Build.ResolvedTarget,
      build_options: *std.Build.Step.Options,
@@ -313,7 +312,7 @@ index 0897ad6..4ded513 100644
  
      const ghostty_vt_available = ghosttyVtAvailable(target);
      const ghostty_vt_options = b.addOptions();
-@@ -622,6 +777,7 @@ pub fn build(b: *std.Build) void {
+@@ -622,6 +776,7 @@ pub fn build(b: *std.Build) void {
          std.process.exit(1);
      }
      const macos_sdk_path = resolveMacOSSDKPath(b);
@@ -321,7 +320,7 @@ index 0897ad6..4ded513 100644
      const build_options = b.addOptions();
      build_options.addOption(bool, "gpa_safe_stats", gpa_safe_stats);
  
-@@ -631,25 +787,25 @@ pub fn build(b: *std.Build) void {
+@@ -631,25 +786,25 @@ pub fn build(b: *std.Build) void {
          .target = module_target,
          .optimize = optimize,
      });
@@ -353,7 +352,7 @@ index 0897ad6..4ded513 100644
              std.debug.print("Error building native target: {}\n", .{err});
              std.process.exit(1);
          };
-@@ -663,7 +819,7 @@ pub fn build(b: *std.Build) void {
+@@ -663,7 +818,7 @@ pub fn build(b: *std.Build) void {
          .target = native_target,
          .optimize = test_optimize,
      });
@@ -362,7 +361,7 @@ index 0897ad6..4ded513 100644
      addTestFixtures(b, test_mod);
      const test_artifact = b.addTest(.{
          .root_module = test_mod,
-@@ -675,8 +831,8 @@ pub fn build(b: *std.Build) void {
+@@ -675,8 +830,8 @@ pub fn build(b: *std.Build) void {
          printMissingMacOSSDK("native macOS tests");
          std.process.exit(1);
      }
@@ -373,7 +372,7 @@ index 0897ad6..4ded513 100644
  
      const run_test = b.addRunArtifact(test_artifact);
      test_step.dependOn(&run_test.step);
-@@ -704,7 +860,7 @@ pub fn build(b: *std.Build) void {
+@@ -704,7 +859,7 @@ pub fn build(b: *std.Build) void {
          .optimize = .debug,
          .fuzz = true,
      });
@@ -382,7 +381,7 @@ index 0897ad6..4ded513 100644
      addTestFixtures(b, cov_mod);
      const cov_artifact = b.addTest(.{
          .name = "test-cov",
-@@ -713,8 +869,8 @@ pub fn build(b: *std.Build) void {
+@@ -713,8 +868,8 @@ pub fn build(b: *std.Build) void {
          .test_runner = .{ .path = b.path("src/cov_runner.zig"), .mode = .simple },
          .use_llvm = true,
      });
@@ -393,7 +392,7 @@ index 0897ad6..4ded513 100644
      const install_cov = b.addInstallArtifact(cov_artifact, .{});
      cov_step.dependOn(&install_cov.step);
  
-@@ -731,7 +887,7 @@ pub fn build(b: *std.Build) void {
+@@ -731,7 +886,7 @@ pub fn build(b: *std.Build) void {
          })
      else
          native_target;
@@ -402,7 +401,7 @@ index 0897ad6..4ded513 100644
          const fixture_module = b.createModule(.{
              .target = abi_target,
              .optimize = .debug,
-@@ -758,15 +914,15 @@ pub fn build(b: *std.Build) void {
+@@ -758,15 +913,15 @@ pub fn build(b: *std.Build) void {
          .target = native_target,
          .optimize = .debug,
      });
@@ -421,7 +420,7 @@ index 0897ad6..4ded513 100644
      const run_lifetime = b.addRunArtifact(lifetime_artifact);
      lifetime_step.dependOn(&run_lifetime.step);
  
-@@ -777,15 +933,15 @@ pub fn build(b: *std.Build) void {
+@@ -777,15 +932,15 @@ pub fn build(b: *std.Build) void {
          .target = native_target,
          .optimize = bench_optimize,
      });
@@ -440,7 +439,7 @@ index 0897ad6..4ded513 100644
      if (native_target.result.os.tag == .macos) addMacOSSDKSearchPaths(b, bench_mod, macos_sdk_path.?);
      // The benches in bench-isolated.zig compile as their own unit, so other benches cannot change their code.
      const bench_isolated_mod = b.createModule(.{
-@@ -794,7 +950,7 @@ pub fn build(b: *std.Build) void {
+@@ -794,7 +949,7 @@ pub fn build(b: *std.Build) void {
          .optimize = bench_optimize,
          .link_libc = true,
      });
@@ -449,7 +448,7 @@ index 0897ad6..4ded513 100644
      bench_mod.addObject(b.addObject(.{ .name = "opentui-bench-isolated", .root_module = bench_isolated_mod }));
      const run_bench = b.addRunArtifact(bench_exe);
      run_bench.addPassthruArgs();
-@@ -807,7 +963,7 @@ pub fn build(b: *std.Build) void {
+@@ -807,7 +962,7 @@ pub fn build(b: *std.Build) void {
          .target = bench_ffi_target,
          .optimize = bench_optimize,
      });
@@ -458,7 +457,7 @@ index 0897ad6..4ded513 100644
      const bench_ffi_lib = b.addLibrary(.{
          .name = "native_span_feed_bench",
          .root_module = bench_ffi_mod,
-@@ -817,8 +973,8 @@ pub fn build(b: *std.Build) void {
+@@ -817,8 +972,8 @@ pub fn build(b: *std.Build) void {
          printMissingMacOSSDK("native macOS benchmark FFI library");
          std.process.exit(1);
      }
@@ -469,7 +468,7 @@ index 0897ad6..4ded513 100644
      const install_bench_ffi = b.addInstallArtifact(bench_ffi_lib, .{});
      bench_ffi_step.dependOn(&install_bench_ffi.step);
      bench_step.dependOn(bench_ffi_step);
-@@ -830,7 +986,7 @@ pub fn build(b: *std.Build) void {
+@@ -830,7 +985,7 @@ pub fn build(b: *std.Build) void {
          .target = native_target,
          .optimize = .debug,
      });
@@ -478,7 +477,7 @@ index 0897ad6..4ded513 100644
      const debug_exe = b.addExecutable(.{
          .name = "opentui-debug",
          .root_module = debug_mod,
-@@ -845,6 +1001,7 @@ fn buildAllTargets(
+@@ -845,6 +1000,7 @@ fn buildAllTargets(
      optimize: std.lang.Optimize,
      build_options: *std.Build.Step.Options,
      macos_sdk_path: ?[]const u8,
@@ -486,7 +485,7 @@ index 0897ad6..4ded513 100644
  ) !void {
      for (SUPPORTED_TARGETS) |supported_target| {
          try buildTarget(
-@@ -855,6 +1012,7 @@ fn buildAllTargets(
+@@ -855,6 +1011,7 @@ fn buildAllTargets(
              optimize,
              build_options,
              macos_sdk_path,
@@ -494,7 +493,7 @@ index 0897ad6..4ded513 100644
          );
      }
  }
-@@ -864,6 +1022,7 @@ fn buildNativeTarget(
+@@ -864,6 +1021,7 @@ fn buildNativeTarget(
      optimize: std.lang.Optimize,
      build_options: *std.Build.Step.Options,
      macos_sdk_path: ?[]const u8,
@@ -502,7 +501,7 @@ index 0897ad6..4ded513 100644
  ) !void {
      // Find the matching supported target for the native platform
      const native_arch = @tagName(builtin.target.cpu.arch);
-@@ -882,6 +1041,7 @@ fn buildNativeTarget(
+@@ -882,6 +1040,7 @@ fn buildNativeTarget(
                  optimize,
                  build_options,
                  macos_sdk_path,
@@ -510,7 +509,7 @@ index 0897ad6..4ded513 100644
              );
              return;
          }
-@@ -897,6 +1057,7 @@ fn buildSingleTarget(
+@@ -897,6 +1056,7 @@ fn buildSingleTarget(
      optimize: std.lang.Optimize,
      build_options: *std.Build.Step.Options,
      macos_sdk_path: ?[]const u8,
@@ -518,7 +517,7 @@ index 0897ad6..4ded513 100644
  ) !void {
      // Check if it matches a known target, use its output_name
      for (SUPPORTED_TARGETS) |supported_target| {
-@@ -909,13 +1070,14 @@ fn buildSingleTarget(
+@@ -909,13 +1069,14 @@ fn buildSingleTarget(
                  optimize,
                  build_options,
                  macos_sdk_path,
@@ -534,7 +533,7 @@ index 0897ad6..4ded513 100644
  }
  
  fn buildTarget(
-@@ -926,6 +1088,7 @@ fn buildTarget(
+@@ -926,6 +1087,7 @@ fn buildTarget(
      optimize: std.lang.Optimize,
      build_options: *std.Build.Step.Options,
      macos_sdk_path: ?[]const u8,
@@ -542,7 +541,7 @@ index 0897ad6..4ded513 100644
  ) !void {
      const target_query = try std.Target.Query.parse(.{ .arch_os_abi = zig_target });
      const target = b.resolveTargetQuery(target_query);
-@@ -934,11 +1097,15 @@ fn buildTarget(
+@@ -934,11 +1096,15 @@ fn buildTarget(
          printMissingMacOSSDK(description);
          return error.MissingMacOSSDK;
      }
@@ -559,7 +558,7 @@ index 0897ad6..4ded513 100644
          const windows = target.result.os.tag == .windows;
          if (lib.isStaticLibrary() and (windows or target.result.os.tag == .linux)) {
              // Linux has no system libc++ to count on, so the archive carries Zig's. MSVC has none of MinGW's
-@@ -995,6 +1162,7 @@ fn createLibraries(
+@@ -995,6 +1161,7 @@ fn createLibraries(
      optimize: std.lang.Optimize,
      build_options: *std.Build.Step.Options,
      macos_sdk_path: ?[]const u8,
@@ -567,7 +566,7 @@ index 0897ad6..4ded513 100644
  ) [2]*std.Build.Step.Compile {
      const module = b.createModule(.{
          .root_source_file = b.path(ROOT_SOURCE_FILE),
-@@ -1005,9 +1173,9 @@ fn createLibraries(
+@@ -1005,9 +1172,9 @@ fn createLibraries(
          .strip = false,
          .pic = true,
      });
