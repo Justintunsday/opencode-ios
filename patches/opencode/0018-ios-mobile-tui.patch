@@ -422,7 +422,7 @@ index d31888c2..e258f976 100644
          flexShrink={0}
          gap={2}
 diff --git a/packages/tui/src/feature-plugins/prompt/footer.tsx b/packages/tui/src/feature-plugins/prompt/footer.tsx
-index e8ae34d7..1eba3534 100644
+index e8ae34d7..ec807023 100644
 --- a/packages/tui/src/feature-plugins/prompt/footer.tsx
 +++ b/packages/tui/src/feature-plugins/prompt/footer.tsx
 @@ -7,6 +7,7 @@ import { useInteractivity } from "../../context/interactivity"
@@ -445,7 +445,7 @@ index e8ae34d7..1eba3534 100644
  
    return (
      <Switch>
-+      <Match when={viewport().narrow && props.mode === "normal" && !live() && !goal()}>
++      <Match when={viewport().narrow && props.mode === "normal" && live().length === 0 && !goal()}>
 +        <text
 +          fg={props.context.theme.text.base}
 +          wrapMode="none"
