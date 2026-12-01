@@ -1,12 +1,12 @@
 # OpenCode iOS port patch -- 0007
 # Title: Node 18 iPhoneOS fallback compatibility (conditional variant)
-# Upstream: anomalyco/opencode @ e8238bae9b807b72ecfc75afd3a9fe2e6b07b944 (v2.2.5)
+# Upstream: anomalyco/opencode @ 4e517ca4987fd57daffef1b47dd16c31c165b114 (v2.4.3)
 # Requires: patches 0001-0006 applied first.
-# Files: packages/cli/vite.node.config.ts
-#        packages/cli/script/node-assets.ts
-#        packages/core/src/provider.ts
+# Files: packages/cli/script/node-assets.ts
+#        packages/cli/vite.node.config.ts
+#        packages/core/src/aisdk-native.ts
+#        packages/core/src/automation/code.ts
 #        packages/util/src/runtime/import.node.ts
-#        packages/codemode/src/interpreter/objects.ts
 # Why: conditional fallback for the device-proven Node 18.20.4 iPhoneOS runtime (used as a hedge
 #      while the Node 22.9 runtime's JIT/wasm support is being fixed). Selected by
 #      OPENCODE_IOS_NODE18=1 at build time; the default Node 22 variant is unchanged. Changes:
@@ -22,15 +22,14 @@
 #        assets/node18-sqlite/.
 #      - vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER fallback (absent before Node 20.12) for
 #        plugin entrypoint imports; plain dynamic import is used instead.
-#      - Iterator-helper-free mergeRecord and codemode Map/URLSearchParams/Headers iterators:
-#        Node 18 lacks Iterator.prototype.map and Iterator.from.
+#      - Avoid iterator helpers in the provider merge and automation analysis on Node 18.
 # Test: OPENCODE_IOS_NODE18=1 bash scripts/build-opencode-bundle.sh build stage smoke manifest
 #       (required host smoke Node 18.20.4; Node 22.9.0 informational).
 #       Host evidence and device-risk notes: docs/OPENCODE_BUILD.md section 13.
 # Status: conditional hedge variant; the default Node 22 artifact path is not changed.
 
 diff --git a/packages/cli/script/node-assets.ts b/packages/cli/script/node-assets.ts
-index e5ff047..7c73b8b 100644
+index e5ff0479..7c73b8b0 100644
 --- a/packages/cli/script/node-assets.ts
 +++ b/packages/cli/script/node-assets.ts
 @@ -58,17 +58,23 @@ export async function collectNodeAssets(target: NodeTarget) {
@@ -78,7 +77,7 @@ index e5ff047..7c73b8b 100644
    const unique = [...new Map(assets.map((asset) => [asset.key, asset])).values()]
    await Promise.all(unique.map((asset) => stat(asset.source)))
 diff --git a/packages/cli/vite.node.config.ts b/packages/cli/vite.node.config.ts
-index 9f2392b..f0066f1 100644
+index 9f2392b2..f0066f1b 100644
 --- a/packages/cli/vite.node.config.ts
 +++ b/packages/cli/vite.node.config.ts
 @@ -189,8 +189,74 @@ if (process.platform === "ios") {
@@ -195,44 +194,11 @@ index 9f2392b..f0066f1 100644
        outDir: "dist-node",
        emptyOutDir: false,
        minify: true,
-diff --git a/packages/codemode/src/interpreter/objects.ts b/packages/codemode/src/interpreter/objects.ts
-index 1e0de68..08a5635 100644
---- a/packages/codemode/src/interpreter/objects.ts
-+++ b/packages/codemode/src/interpreter/objects.ts
-@@ -354,7 +354,7 @@ export class MapObj extends Wrapper {
-     return new Map([...this.map].map(([key, value]) => [item(key), item(value)]))
-   }
-   override iterator(builtins: Builtins) {
--    return this.map.entries().map((entry) => new Arr(builtins.Array, entry))
-+    return [...this.map.entries()].map((entry) => new Arr(builtins.Array, entry)).values()
-   }
- }
- 
-@@ -404,7 +404,7 @@ export class URLSearchParamsObj extends Wrapper {
-     return new URLSearchParams(this.params)
-   }
-   override iterator(builtins: Builtins) {
--    return this.params.entries().map((entry) => new Arr(builtins.Array, entry))
-+    return [...this.params.entries()].map((entry) => new Arr(builtins.Array, entry)).values()
-   }
- }
- 
-@@ -423,8 +423,8 @@ export class HeadersObj extends Wrapper {
-     return new Headers(this.headers)
-   }
-   override iterator(builtins: Builtins) {
--    // Bun's Headers typings lack the iterator helpers, so the host iterator is lifted first.
--    return Iterator.from(this.headers.entries()).map((entry) => new Arr(builtins.Array, entry))
-+    // Array.from keeps this working on runtimes without Iterator helpers (Node 18 fallback).
-+    return [...this.headers.entries()].map((entry) => new Arr(builtins.Array, entry)).values()
-   }
- }
- 
-diff --git a/packages/core/src/provider.ts b/packages/core/src/provider.ts
-index ffafa4d..72b15d0 100644
---- a/packages/core/src/provider.ts
-+++ b/packages/core/src/provider.ts
-@@ -272,7 +272,7 @@ function mergeRecord(
+diff --git a/packages/core/src/aisdk-native.ts b/packages/core/src/aisdk-native.ts
+index 5bf61816..3c49585d 100644
+--- a/packages/core/src/aisdk-native.ts
++++ b/packages/core/src/aisdk-native.ts
+@@ -35,7 +35,7 @@ function mergeRecord(
    overlay: Readonly<Record<string, unknown>>,
  ): Record<string, unknown> {
    return Object.fromEntries(
@@ -241,8 +207,21 @@ index ffafa4d..72b15d0 100644
        const left = base[key]
        const right = overlay[key]
        if (right === undefined) return [key, left]
+diff --git a/packages/core/src/automation/code.ts b/packages/core/src/automation/code.ts
+index 46a8d8fa..7cd7bd99 100644
+--- a/packages/core/src/automation/code.ts
++++ b/packages/core/src/automation/code.ts
+@@ -176,7 +176,7 @@ function extensionActions(scanned: Result.Result.Success<ReturnType<typeof CodeM
+     if (
+       use.member === "write" ||
+       (use.member === "file" &&
+-        Iterator.from(use.resultMembers).some((member) => !bunFileReadMembers.has(member ?? "")))
++        [...use.resultMembers].some((member) => !bunFileReadMembers.has(member ?? "")))
+     )
+       actions.add("edit")
+     if (use.member === "file" || use.member === "Glob" || use.member === "write") actions.add("external_directory")
 diff --git a/packages/util/src/runtime/import.node.ts b/packages/util/src/runtime/import.node.ts
-index 2bdcc9e..8b97ef6 100644
+index 2bdcc9e2..8b97ef6d 100644
 --- a/packages/util/src/runtime/import.node.ts
 +++ b/packages/util/src/runtime/import.node.ts
 @@ -1,4 +1,4 @@

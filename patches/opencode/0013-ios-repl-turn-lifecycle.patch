@@ -1,9 +1,11 @@
 # OpenCode iOS port patch -- 0013
 # Title: iOS line REPL turn lifecycle: fresh server connection per turn + transport retry
-# Upstream: anomalyco/opencode @ e8238bae9b807b72ecfc75afd3a9fe2e6b07b944 (v2.2.5)
+# Upstream: anomalyco/opencode @ 4e517ca4987fd57daffef1b47dd16c31c165b114 (v2.4.3)
 # Requires: patches 0001-0012 applied first.
-# Files: packages/cli/src/ios-repl.ts, packages/cli/src/commands/handlers/default.ts,
-#        packages/cli/src/commands/handlers/mini.ts, packages/cli/src/run/run.ts,
+# Files: packages/cli/src/commands/handlers/default.ts
+#        packages/cli/src/commands/handlers/mini.ts
+#        packages/cli/src/ios-repl.ts
+#        packages/cli/src/run/run.ts
 #        packages/cli/src/services/standalone.ts
 # Why (device-reported): the patch-0012 REPL resolved its server ONCE and reused the same resolved
 #      connection for every turn. After the first device turn the transport died ("Transport:
@@ -25,19 +27,19 @@
 # Status: iOS-only; non-iOS behavior unchanged.
 
 diff --git a/packages/cli/src/commands/handlers/default.ts b/packages/cli/src/commands/handlers/default.ts
-index 61d5b5f..d8019e9 100644
+index e8dfa20f..df1053bb 100644
 --- a/packages/cli/src/commands/handlers/default.ts
 +++ b/packages/cli/src/commands/handlers/default.ts
 @@ -4,7 +4,7 @@ import { run } from "@opencode/tui"
  import { Commands } from "../commands"
  import { Runtime } from "../../framework/runtime"
  import { Config } from "../../config"
--import { Context, Cause, Effect, FileSystem, Option, Queue, Schedule, Semaphore } from "effect"
-+import { Context, Cause, Effect, FileSystem, Option, Queue, Schedule, Scope, Semaphore } from "effect"
+-import { Cause, Context, Effect, FileSystem, Option, Queue, Schedule, Semaphore } from "effect"
++import { Cause, Context, Effect, FileSystem, Option, Queue, Schedule, Scope, Semaphore } from "effect"
+ import { CliError } from "effect/cli"
  import { ServerConnection } from "../../services/server-connection"
  import { Updater } from "../../services/updater"
- import { UpdatePreflight } from "../../services/update-preflight"
-@@ -30,21 +30,29 @@ export default Runtime.handler(Commands, (input) =>
+@@ -44,21 +44,29 @@ export default Runtime.handler(Commands, (input) =>
          yield* Effect.sync(reportTUIUnavailable)
          return
        }
@@ -80,7 +82,7 @@ index 61d5b5f..d8019e9 100644
              continue: input.continue,
              session: Option.getOrUndefined(input.session),
 diff --git a/packages/cli/src/commands/handlers/mini.ts b/packages/cli/src/commands/handlers/mini.ts
-index a787bed..0de1311 100644
+index a787beda..0de1311f 100644
 --- a/packages/cli/src/commands/handlers/mini.ts
 +++ b/packages/cli/src/commands/handlers/mini.ts
 @@ -1,9 +1,11 @@
@@ -115,7 +117,7 @@ index a787bed..0de1311 100644
              model: Option.getOrUndefined(input.model),
              agent: Option.getOrUndefined(input.agent),
 diff --git a/packages/cli/src/ios-repl.ts b/packages/cli/src/ios-repl.ts
-index 1a74724..acd80fb 100644
+index bb973949..fcba9703 100644
 --- a/packages/cli/src/ios-repl.ts
 +++ b/packages/cli/src/ios-repl.ts
 @@ -18,7 +18,10 @@ export type ReplInput = {
@@ -146,7 +148,7 @@ index 1a74724..acd80fb 100644
    const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY)
    const rl = createInterface({
      input: process.stdin,
-@@ -73,7 +82,7 @@ export async function runIOSRepl(options: ReplOptions) {
+@@ -72,7 +81,7 @@ export async function runIOSRepl(options: ReplOptions) {
    }
    // After handling a line: keep prompting interactively, or settle once piped input is exhausted.
    // Queued lines are drained even after EOF so scripted `/cmd` sequences all execute.
@@ -155,17 +157,22 @@ index 1a74724..acd80fb 100644
      if (!eof) return showPrompt()
      if (pending.length > 0) return drain()
      maybeFinish()
-@@ -82,31 +91,73 @@ export async function runIOSRepl(options: ReplOptions) {
+@@ -80,34 +89,78 @@ export async function runIOSRepl(options: ReplOptions) {
+ 
    const runTurn = async (line: string) => {
      busy = true
+-    turnAbort = new AbortController()
++    const controller = new AbortController()
++    turnAbort = controller
      rl.pause()
 -    try {
 -      // The run pipeline reports failures itself and only sets process.exitCode; reset it so one
 -      // failed turn (provider/network) cannot change the REPL's eventual exit status.
 -      process.exitCode = 0
--      await runNonInteractiveWithOptions(
+-      await runNonInteractive(
 -        {
 -          server,
+-          skipStdin: true,
 -          message: line.split(/\s+/).filter(Boolean),
 -          continue: continueSession,
 -          session: continueSession ? undefined : (session ?? input.session),
@@ -177,13 +184,13 @@ index 1a74724..acd80fb 100644
 -          thinking: input.thinking ?? false,
 -          auto: input.auto ?? false,
 -        },
--        {},
+-        turnAbort.signal,
 -      )
 -      continueSession = true
 -      session = undefined
 -    } catch (error) {
 +    let attempt = 0
-+    while (!finished) {
++    while (!finished && !controller.signal.aborted) {
 +      attempt++
 +      let server: ServerConnection.Resolved | undefined
 +      let error: string | undefined
@@ -201,9 +208,10 @@ index 1a74724..acd80fb 100644
 +        server = await resolveServer()
 +        resolved = true
 +        process.exitCode = 0
-+        await runNonInteractiveWithOptions(
++        await runNonInteractive(
 +          {
 +            server,
++            skipStdin: true,
 +            message: line.split(/\s+/).filter(Boolean),
 +            continue: continueSession,
 +            session: continueSession ? undefined : (session ?? input.session),
@@ -215,7 +223,8 @@ index 1a74724..acd80fb 100644
 +            thinking: input.thinking ?? false,
 +            auto: input.auto ?? false,
 +          },
-+          { onError: (message) => (error = message) },
++          controller.signal,
++          (message) => (error = message),
 +        )
 +      } catch (failure) {
 +        error = failure instanceof Error ? failure.message : String(failure)
@@ -224,8 +233,8 @@ index 1a74724..acd80fb 100644
 +      }
 +      const output = captured.join("")
 +      const transport = !error && TRANSPORT_ERROR.test(output)
-+      const interrupted = /interrupted|aborted/i.test(output)
-+      const failed = Boolean(error) || transport || process.exitCode === 1
++      const interrupted = controller.signal.aborted || /interrupted|aborted/i.test(output)
++      const failed = interrupted || Boolean(error) || transport || process.exitCode === 1
 +      // Owned standalone servers are disposed after the turn; managed services are not ours to stop.
 +      ;(server?.endpoint as { close?: () => void } | undefined)?.close?.()
        process.exitCode = 0
@@ -252,8 +261,8 @@ index 1a74724..acd80fb 100644
 +      break
      }
      process.exitCode = 0
-     busy = false
-@@ -115,7 +166,7 @@ export async function runIOSRepl(options: ReplOptions) {
+     turnAbort = undefined
+@@ -117,7 +170,7 @@ export async function runIOSRepl(options: ReplOptions) {
      drain()
    }
  
@@ -262,7 +271,7 @@ index 1a74724..acd80fb 100644
      if (finished) return
      if (line === "/exit" || line === "/quit") return finish()
      if (line === "/help") {
-@@ -137,7 +188,7 @@ export async function runIOSRepl(options: ReplOptions) {
+@@ -139,7 +192,7 @@ export async function runIOSRepl(options: ReplOptions) {
    }
  
    // Lines typed while a turn runs (or piped input arriving ahead of the loop) are queued, not lost.
@@ -272,47 +281,70 @@ index 1a74724..acd80fb 100644
      const next = pending.shift()
      if (next !== undefined) return processLine(next)
 diff --git a/packages/cli/src/run/run.ts b/packages/cli/src/run/run.ts
-index 2c47bf3..bd1e01e 100644
+index 56f929ab..271ef44a 100644
 --- a/packages/cli/src/run/run.ts
 +++ b/packages/cli/src/run/run.ts
-@@ -48,6 +48,9 @@ type ExecutionOptions = {
-   variant?: string
-   attached?: boolean
-   compatibility?: "v1"
-+  // Lets the iOS line REPL observe a failed turn (and retry transport-class failures) without
-+  // changing headless reporting behaviour.
-+  onError?: (message: string) => void
- }
+@@ -53,11 +53,15 @@ const ATTACH_FILE_MAX_BYTES = 10 * 1024 * 1024
+ const PIPED_INPUT_GRACE_MS = 1000
  
- class RunTargetError extends Error {
-@@ -67,7 +70,11 @@ export function runNonInteractive(input: RunCommandInput) {
- 
- /** @internal Used only by the V1 command boundary. */
- export function runNonInteractiveWithOptions(input: RunCommandInput, options: ExecutionOptions) {
--  return run(input, options).catch((error) => reportRunError(input, errorMessage(error)))
-+  return run(input, options).catch((error) => {
+ /** `signal` aborts on SIGINT or SIGTERM; the run then cancels its Session and background jobs and returns. */
+-export function runNonInteractive(input: RunCommandInput, signal: AbortSignal) {
+-  return run(input, signal).catch((error) => reportRunError(input, errorMessage(error)))
++export function runNonInteractive(input: RunCommandInput, signal: AbortSignal, onError?: (message: string) => void) {
++  return run(input, signal, onError).catch((error) => {
 +    const message = errorMessage(error)
-+    options.onError?.(message)
++    onError?.(message)
 +    reportRunError(input, message)
 +  })
  }
  
- async function run(input: RunCommandInput, options: ExecutionOptions) {
-@@ -165,7 +172,11 @@ async function execute(input: RunCommandInput, prepared: Prepared, endpoint: End
-     compatibility: options.compatibility,
+-async function run(input: RunCommandInput, signal: AbortSignal) {
++async function run(input: RunCommandInput, signal: AbortSignal, onError?: (message: string) => void) {
+   if (input.fork && !input.continue && !input.session) fail("--fork requires --continue or --session")
+   if (input.worktree !== undefined && (input.continue || input.session))
+     fail("--worktree starts a new session and cannot be combined with --continue or --session")
+@@ -73,10 +77,16 @@ async function run(input: RunCommandInput, signal: AbortSignal) {
+   const message = mergeInput(argument, piped)
+   if (!message?.trim()) fail("You must provide a message")
+   const files = await Promise.all(input.file.map((file) => prepareFile(file, directory)))
+-  return execute(input, { directory, message, files }, input.server.endpoint, signal)
++  return execute(input, { directory, message, files }, input.server.endpoint, signal, onError)
+ }
+ 
+-async function execute(input: RunCommandInput, prepared: Prepared, endpoint: Endpoint, signal: AbortSignal) {
++async function execute(
++  input: RunCommandInput,
++  prepared: Prepared,
++  endpoint: Endpoint,
++  signal: AbortSignal,
++  onError?: (message: string) => void,
++) {
+   const client = OpenCode.make({
+     baseUrl: endpoint.url,
+     headers: Service.headers(endpoint),
+@@ -112,6 +122,7 @@ async function execute(input: RunCommandInput, prepared: Prepared, endpoint: End
+     },
+   }).catch((error) => {
+     if (!(error instanceof RunTargetError)) throw error
++    onError?.(error.message)
+     reportRunError(input, error.message, error.sessionID)
+     return undefined
+   })
+@@ -141,7 +152,11 @@ async function execute(input: RunCommandInput, prepared: Prepared, endpoint: End
+     signal,
      renderTool: (part) => renderTool(part, target.location.directory),
      renderToolError: (part) => renderToolError(part, target.location.directory),
 -  }).catch((error) => reportRunError(input, errorMessage(error), target.session.id))
 +  }).catch((error) => {
 +    const message = errorMessage(error)
-+    options.onError?.(message)
++    onError?.(message)
 +    reportRunError(input, message, target.session.id)
 +  })
  }
  
  export function mergeInput(message: string | undefined, piped: string | undefined) {
 diff --git a/packages/cli/src/services/standalone.ts b/packages/cli/src/services/standalone.ts
-index 33ece24..05c28eb 100644
+index 33ece24b..05c28ebd 100644
 --- a/packages/cli/src/services/standalone.ts
 +++ b/packages/cli/src/services/standalone.ts
 @@ -19,6 +19,8 @@ type Endpoint = {

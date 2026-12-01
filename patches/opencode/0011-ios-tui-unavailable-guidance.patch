@@ -1,9 +1,10 @@
 # OpenCode iOS port patch -- 0011
 # Title: iPhoneOS: no interactive TUI (OpenTUI has no iOS renderer) -> actionable headless guidance
-# Upstream: anomalyco/opencode @ e8238bae9b807b72ecfc75afd3a9fe2e6b07b944 (v2.2.5)
+# Upstream: anomalyco/opencode @ 4e517ca4987fd57daffef1b47dd16c31c165b114 (v2.4.3)
 # Requires: patches 0001-0010 applied first.
-# Files: packages/cli/src/util/ios.ts (new), packages/cli/src/commands/handlers/default.ts,
+# Files: packages/cli/src/commands/handlers/default.ts
 #        packages/cli/src/commands/handlers/mini.ts
+#        packages/cli/src/util/ios.ts
 # Why (device-reported): running plain `opencode` (or `opencode mini`) on the iPhone aborts inside
 #      OpenTUI native renderer initialization with "Unsupported OpenTUI Node asset target: ios-arm64"
 #      plus a native stack trace. OpenTUI ships no iPhoneOS renderer, so both TUI frontends cannot
@@ -19,7 +20,7 @@
 # Status: iOS-only guard; TUI/PTY remains a documented limitation (§8/§12 of docs/OPENCODE_BUILD.md).
 
 diff --git a/packages/cli/src/commands/handlers/default.ts b/packages/cli/src/commands/handlers/default.ts
-index c23e2be..c741562 100644
+index b0a6d500..6a7f6388 100644
 --- a/packages/cli/src/commands/handlers/default.ts
 +++ b/packages/cli/src/commands/handlers/default.ts
 @@ -4,7 +4,7 @@ import { run } from "@opencode/tui"
@@ -27,11 +28,11 @@ index c23e2be..c741562 100644
  import { Runtime } from "../../framework/runtime"
  import { Config } from "../../config"
 -import { Context, Effect, FileSystem, Option, Queue, Schedule, Semaphore } from "effect"
-+import { Context, Cause, Effect, FileSystem, Option, Queue, Schedule, Semaphore } from "effect"
++import { Cause, Context, Effect, FileSystem, Option, Queue, Schedule, Semaphore } from "effect"
+ import { CliError } from "effect/cli"
  import { ServerConnection } from "../../services/server-connection"
  import { Updater } from "../../services/updater"
- import { UpdatePreflight } from "../../services/update-preflight"
-@@ -15,9 +15,17 @@ import { Service } from "@opencode/client/effect/service"
+@@ -16,9 +16,17 @@ import { Service } from "@opencode/client/effect/service"
  import { OpenCode } from "@opencode/client/promise"
  import { findSession } from "../../session-target"
  import { errorMessage } from "../../util/error"
@@ -48,8 +49,8 @@ index c23e2be..c741562 100644
 +    }
      const requestedDirectory = Option.getOrUndefined(input.directory)
      const requestedServer = Option.getOrUndefined(input.server)
-     if (requestedDirectory !== undefined) process.chdir(requestedDirectory)
-@@ -155,6 +163,15 @@ export default Runtime.handler(Commands, (input) =>
+     if (requestedDirectory !== undefined) {
+@@ -169,6 +177,15 @@ export default Runtime.handler(Commands, (input) =>
                  : Effect.logInfo(message, tags)
          runFork(effect)
        },
@@ -67,7 +68,7 @@ index c23e2be..c741562 100644
    }),
  )
 diff --git a/packages/cli/src/commands/handlers/mini.ts b/packages/cli/src/commands/handlers/mini.ts
-index 6bcc6f5..15eab55 100644
+index 6bcc6f5e..15eab550 100644
 --- a/packages/cli/src/commands/handlers/mini.ts
 +++ b/packages/cli/src/commands/handlers/mini.ts
 @@ -1,13 +1,19 @@
@@ -107,7 +108,7 @@ index 6bcc6f5..15eab55 100644
  )
 diff --git a/packages/cli/src/util/ios.ts b/packages/cli/src/util/ios.ts
 new file mode 100644
-index 0000000..7188f16
+index 00000000..7188f165
 --- /dev/null
 +++ b/packages/cli/src/util/ios.ts
 @@ -0,0 +1,29 @@

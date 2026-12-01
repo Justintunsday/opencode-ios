@@ -1,6 +1,6 @@
 # OpenCode iOS port patch -- 0006
 # Title: Device robustness: TMPDIR fallback, persistent-PTY capability, ripgrep message
-# Upstream: anomalyco/opencode @ e8238bae9b807b72ecfc75afd3a9fe2e6b07b944 (v2.2.5)
+# Upstream: anomalyco/opencode @ 4e517ca4987fd57daffef1b47dd16c31c165b114 (v2.4.3)
 # Requires: patches 0001-0005 applied first (same files as 0001 and 0003).
 # Files: packages/cli/vite.node.config.ts
 #        packages/core/src/persistent-pty/binary.node.ts

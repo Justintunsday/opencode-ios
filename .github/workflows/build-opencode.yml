@@ -30,6 +30,10 @@ on:
     paths:
       - '.github/workflows/build-opencode.yml'
       - 'scripts/build-opencode-bundle.sh'
+      - 'scripts/build-opentui-ios.sh'
+      - 'scripts/check-macho-builtins.py'
+      - 'patches/opentui-ios/**'
+      - '.github/workflows/build-opentui-ios.yml'
       - 'patches/opencode/**'
       - 'src/opencode-ios/**'
       - 'UPSTREAM.lock'
@@ -37,21 +41,25 @@ on:
     paths:
       - '.github/workflows/build-opencode.yml'
       - 'scripts/build-opencode-bundle.sh'
+      - 'scripts/build-opentui-ios.sh'
+      - 'scripts/check-macho-builtins.py'
+      - 'patches/opentui-ios/**'
+      - '.github/workflows/build-opentui-ios.yml'
       - 'patches/opencode/**'
       - 'src/opencode-ios/**'
       - 'UPSTREAM.lock'
 
 permissions:
   contents: read
-  # Required to download the pinned `opentui-ios-renderer` artifact from an earlier run of
-  # build-opentui-ios.yml in this repository (actions/download-artifact with run-id).
-  actions: read
 
 concurrency:
   group: build-opencode-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  renderer:
+    uses: ./.github/workflows/build-opentui-ios.yml
+
   bundle:
     if: github.event_name != 'workflow_dispatch' || inputs.variant == 'all'
     name: CLI Node bundle (host smoke only, not device verification)
@@ -269,14 +277,9 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # Phase D: Node 26.13.0 + node:ffi real-TUI bundle. It ships the prebuilt OpenTUI iPhoneOS
-  # renderer (`opentui-ios-renderer` artifact from run 41582979506, clang/ld64-linked
-  # and codesign-adhoc signed) as a CLI asset under the key
-  # the patched OpenTUI FFI loader resolves: @opentui/core-ios-arm64/libopentui.dylib.
-  # This job is static/host verification only: the end-to-end TUI is device-verified separately
-  # with the FFI-enabled Node 26 iPhoneOS runtime (the current --without-ffi Phase A/B runtime
-  # cannot load node:ffi and therefore cannot run the real TUI).
+  # Ship a renderer built from this revision alongside the matching OpenTUI JS binding.
   bundle-node26:
+    needs: renderer
     name: CLI Node 26 real-TUI bundle (host smoke only, not device verification)
     runs-on: macos-15
     timeout-minutes: 120
@@ -290,13 +293,7 @@ jobs:
       # informational (the bundle must not hard-crash on a supported previous LTS either).
       OPENCODE_NODE_MATRIX: '26.13.0 24.22.2'
       OPENCODE_SMOKE_REQUIRED: '26.13.0'
-      # Phase C renderer artifact, linked with Xcode clang/ld64 and signed with Apple
-      # codesign ad-hoc + non-recursive compiler-rt (run 41582979506; Zig-linked/ldid-signed
-      # dylibs map non-executable on the device). The sha256 is pinned and
-      # scripts/build-opencode-bundle.sh re-verifies it plus the Mach-O before staging; the
-      # manifest records the actual staged hash.
       OPENCODE_OPENTUI_IOS_DYLIB: dist/opentui-ios-renderer/libopentui.dylib
-      OPENCODE_OPENTUI_IOS_DYLIB_SHA256: 4792df5d32e846339e8f9f29865a4e4596a0f34465424ec4c15f9e1152581868
     steps:
       - name: Checkout port repository
         uses: actions/checkout@v4
@@ -305,7 +302,6 @@ jobs:
         run: |
           grep -E '^OPENCODE_(REPO|REF|VERSION)=' UPSTREAM.lock
           uname -a
-          echo "OpenTUI renderer dylib pinned sha256: $OPENCODE_OPENTUI_IOS_DYLIB_SHA256"
 
       - name: Fetch pinned upstream OpenCode
         run: bash scripts/build-opencode-bundle.sh fetch
@@ -313,12 +309,10 @@ jobs:
       - name: Apply iOS patch series
         run: bash scripts/build-opencode-bundle.sh patches
 
-      - name: Download OpenTUI iOS renderer artifact (Phase C, pinned run)
+      - name: Download OpenTUI iOS renderer from this build
         uses: actions/download-artifact@v4
         with:
           name: opentui-ios-renderer
-          run-id: '41582979506'
-          github-token: ${{ github.token }}
           path: dist/opentui-ios-renderer
 
       - name: Verify OpenTUI renderer artifact (sha256 + Mach-O iPhoneOS dylib)
@@ -326,9 +320,9 @@ jobs:
           set -euo pipefail
           dylib="dist/opentui-ios-renderer/libopentui.dylib"
           test -f "$dylib"
-          actual="$(sha256sum "$dylib" | awk '{print $1}')"
-          echo "renderer dylib sha256: $actual"
-          test "$actual" = "$OPENCODE_OPENTUI_IOS_DYLIB_SHA256"
+          (cd dist/opentui-ios-renderer && shasum -a 256 -c SHA256SUMS)
+          actual="$(shasum -a 256 "$dylib" | awk '{print $1}')"
+          echo "OPENCODE_OPENTUI_IOS_DYLIB_SHA256=$actual" >> "$GITHUB_ENV"
           python3 scripts/check_macho.py "$dylib" --kind dylib --max-minos 16.1.1
           # The renderer must be Apple-codesign signed (ad-hoc): ldid-signed dylibs are mapped
           # non-executable by dyld on the device and SIGBUS when called.
@@ -346,7 +340,7 @@ jobs:
           path: |
             ~/.bun/install/cache
             dist/node-runtimes
-          key: opencode-bundle-node26-mobile-${{ runner.os }}-${{ hashFiles('UPSTREAM.lock') }}-${{ hashFiles('upstream-src/opencode/bun.lock') }}-${{ env.OPENCODE_OPENTUI_IOS_DYLIB_SHA256 }}
+          key: opencode-bundle-node26-mobile-${{ runner.os }}-${{ hashFiles('UPSTREAM.lock') }}-${{ hashFiles('upstream-src/opencode/bun.lock') }}
 
       - name: Install upstream dependencies
         run: bash scripts/build-opencode-bundle.sh install

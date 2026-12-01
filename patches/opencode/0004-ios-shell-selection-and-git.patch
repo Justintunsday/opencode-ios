@@ -1,6 +1,6 @@
 # OpenCode iOS port patch -- 0004
 # Title: iOS shell selection and git resolution for rootless jailbreak
-# Upstream: anomalyco/opencode @ e8238bae9b807b72ecfc75afd3a9fe2e6b07b944 (v2.2.5)
+# Upstream: anomalyco/opencode @ 4e517ca4987fd57daffef1b47dd16c31c165b114 (v2.4.3)
 # Files: packages/core/src/shell/select.ts
 #        packages/core/src/util/git-executable.ts
 # Why: a rootless (Dopamine) iOS install has no /bin/sh, /bin/bash or /bin/zsh; POSIX

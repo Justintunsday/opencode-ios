@@ -1,10 +1,7 @@
-name: Build OpenTUI iOS native renderer (Phase C prep)
+name: Build OpenTUI iOS native renderer
 
-# Cross-compiles OpenTUI v0.8.0's native Zig core (`libopentui.dylib`) for iPhoneOS arm64.
-# This is preparation for the real TUI: OpenTUI 0.8.0's Node binding needs Node >= 26.4 with
-# node:ffi, and the iPhoneOS Node 26 runtime is being built in parallel (build-runtime-node26.yml).
-# CI can only validate the library statically; actual loading via node:ffi, shipping it as a CLI
-# asset and the device run belong to Phase D (see docs/OPENTUI_IOS.md).
+# Cross-compiles the pinned OpenTUI native core for iPhoneOS arm64.
+# Apple clang links the signed library used by the Node 26 CLI's node:ffi binding.
 #
 # Artifact contract: `opentui-ios-renderer` = libopentui.dylib (final renderer, linked by Xcode
 # clang/ld64 from the Zig static library + codesign ad-hoc), libopentui-ziglinked.dylib (the
@@ -18,12 +15,7 @@ name: Build OpenTUI iOS native renderer (Phase C prep)
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - 'scripts/build-opentui-ios.sh'
-      - 'scripts/check-macho-builtins.py'
-      - 'patches/opentui-ios/**'
-      - '.github/workflows/build-opentui-ios.yml'
+  workflow_call:
 
 permissions:
   contents: read

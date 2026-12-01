@@ -1,6 +1,6 @@
 # OpenCode iOS port patch -- 0008
 # Title: Node 18 fallback: stub node:inspector (inspector-less iOS runtime)
-# Upstream: anomalyco/opencode @ e8238bae9b807b72ecfc75afd3a9fe2e6b07b944 (v2.2.5)
+# Upstream: anomalyco/opencode @ 4e517ca4987fd57daffef1b47dd16c31c165b114 (v2.4.3)
 # Requires: patches 0001-0007 applied first.
 # Files: packages/cli/vite.node.config.ts
 # Why: the iPhoneOS Node 18.20.4 fallback runtime used for the device test is built without

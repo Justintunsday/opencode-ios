@@ -1,6 +1,6 @@
 # OpenCode iOS port patch -- 0002
 # Title: Node 22.9 fallbacks for module.registerHooks and --experimental-sqlite
-# Upstream: anomalyco/opencode @ e8238bae9b807b72ecfc75afd3a9fe2e6b07b944 (v2.2.5)
+# Upstream: anomalyco/opencode @ 4e517ca4987fd57daffef1b47dd16c31c165b114 (v2.4.3)
 # Files: packages/cli/src/util/process.ts
 #        packages/plugin/src/source.node.ts
 #        packages/util/src/runtime/import.node.ts

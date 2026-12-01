@@ -1,10 +1,10 @@
 # Reproducible upstream pins for the OpenCode iOS port.
 # All sources are public GitHub repositories; no upstream repository is modified by this project.
 
-# OpenCode v2 CLI source (MIT). Baseline: macOS ARM64 distribution, v2.2.5, Bun 1.4.4.
+# OpenCode v2 CLI source (MIT). Baseline: macOS ARM64 distribution, v2.4.3, Bun 1.4.4.
 OPENCODE_REPO=https://github.com/anomalyco/opencode.git
-OPENCODE_REF=e8238bae9b807b72ecfc75afd3a9fe2e6b07b944
-OPENCODE_VERSION=2.2.5
+OPENCODE_REF=4e517ca4987fd57daffef1b47dd16c31c165b114
+OPENCODE_VERSION=2.4.3
 
 # Bun runtime used as the OpenCode host build tool (bun install / build scripts) on the macOS runner.
 # It is NOT the shipped iOS runtime; the shipped runtime is a native iPhoneOS Node.js build.

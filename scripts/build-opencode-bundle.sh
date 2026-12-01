@@ -96,14 +96,11 @@ SQLJS_VERSION="1.15.2"
 SQLJS_TARBALL_SHA256="74fbdd373ad7eb2bbe74c7807581c1c39e424ee53ed95042a02208cbc96d72fd"
 SQLJS_JS_SHA256="b46d4bddfdde8a787fc4764bd0a405cdfdf96fbd77e6a4e95446106826ecfa47"
 SQLJS_WASM_SHA256="0dfeecda2070b36da0cd4f6afa250af9453de528a983770f85b13d5d6b667572"
-# Node 26 (Phase D real-TUI) variant: the OpenTUI iPhoneOS renderer dylib shipped in the CLI
-# assets. Pinned to renderer run 41582979506: clang/ld64 final link, Apple codesign ad-hoc,
-# and no-builtin compiler-rt. Earlier Zig-linked / ldid-signed images could not execute;
-# the old clang-linked compiler-rt also had recursive memory routines.
-# the workflow downloads that artifact and this script verifies the sha256 + Mach-O before use.
+# Node 26 ships the matching iPhoneOS renderer, linked by clang/ld64 and ad-hoc signed.
+# The renderer build supplies its checksum. Do not fall back to an earlier OpenTUI ABI.
 OPENTUI_IOS_ASSET_KEY="${OPENCODE_OPENTUI_IOS_ASSET_KEY:-@opentui/core-ios-arm64/libopentui.dylib}"
 OPENTUI_IOS_DYLIB="${OPENCODE_OPENTUI_IOS_DYLIB:-}"
-OPENTUI_IOS_DYLIB_SHA256="${OPENCODE_OPENTUI_IOS_DYLIB_SHA256:-4792df5d32e846339e8f9f29865a4e4596a0f34465424ec4c15f9e1152581868}"
+OPENTUI_IOS_DYLIB_SHA256="${OPENCODE_OPENTUI_IOS_DYLIB_SHA256:-}"
 NODE_BIN="${NODE_BIN:-node}"
 
 log() { printf '[build-opencode] %s\n' "$*"; }
@@ -258,7 +255,7 @@ prepare_node18_sqljs() {
 }
 
 # --- node_modules dependency patches (node26 variant only) -------------------
-# The OpenTUI FFI loader lives in the *published* @opentui/core 0.8.0 package, so its iOS native
+# The OpenTUI FFI loader lives in the *published* @opentui/core 0.9.9 package, so its iOS native
 # asset support is patched after `bun install` (patches/opencode/node-modules/). The patch adds
 # the ios target to NATIVE_FILE_NAMES and resolves the renderer source/OTUI_ASSET_ROOT key.
 # Locate the installed @opentui/core package. bun's node_modules layout depends on the
@@ -313,9 +310,9 @@ cmd_deps_patches() {
   done
   grep -q 'ios: "libopentui.dylib"' "$core/node-assets.js" ||
     die "dependency patch marker missing from node-assets.js"
-  grep -q 'OPENCODE_IOS === "1"' "$core/chunk-node-y0w0hq5m.js" ||
+  grep -q 'OPENCODE_IOS === "1"' "$core/chunk-node-2kafthqr.js" ||
     die "dependency patch marker missing from the runtime FFI chunk"
-  grep -qF 'Tree-sitter workers are disabled on iPhoneOS (process-wide W^X)' "$core/chunk-node-q5ccgbk5.js" ||
+  grep -qF 'Tree-sitter workers are disabled on iPhoneOS (process-wide W^X)' "$core/chunk-node-abxnsvep.js" ||
     die "dependency patch marker missing: iOS tree-sitter worker fallback"
   log "applied ${#patches[@]} dependency patch(es) to @opentui/core ($core)"
 }
@@ -327,6 +324,7 @@ prepare_opentui_ios_dylib() {
   [ -n "$OPENTUI_IOS_DYLIB" ] ||
     die "OPENCODE_IOS_NODE26=1 requires OPENCODE_OPENTUI_IOS_DYLIB (the prebuilt libopentui.dylib)"
   [ -f "$OPENTUI_IOS_DYLIB" ] || die "OpenTUI iOS dylib not found: $OPENTUI_IOS_DYLIB"
+  [ -n "$OPENTUI_IOS_DYLIB_SHA256" ] || die "OPENCODE_OPENTUI_IOS_DYLIB_SHA256 is required for the prebuilt renderer"
   # The upstream build runs `bun` with cwd packages/cli; OPENCODE_OPENTUI_IOS_DYLIB must be an
   # absolute path so the asset collector resolves the same file.
   OPENTUI_IOS_DYLIB="$(abs_path "$OPENTUI_IOS_DYLIB")"

@@ -2,7 +2,7 @@
 // Host-Node unit check for the Node 26 (Phase D real-TUI) CLI bundle's OpenTUI iOS renderer asset.
 //
 // Verifies (no device, no TUI launch):
-//   1. the dependency-patched @opentui/core 0.8.0 build-time resolver maps the iOS native asset
+//   1. the dependency-patched @opentui/core 0.9.9 build-time resolver maps the iOS native asset
 //      target to @opentui/core-ios-arm64/libopentui.dylib, with process.platform stubbed to "ios";
 //   2. getNodeAssets({platform:"ios"}) resolves the renderer source from OPENCODE_OPENTUI_IOS_DYLIB
 //      (the asset-collector path the CLI build uses);
@@ -119,7 +119,7 @@ pass(`staged asset ${assetKey} sha256 ${stagedSha}`)
 
 // --- 4: runtime chunk patch + built bundle ---------------------------------------------------
 const coreDir = dirname(corePath)
-const runtimeChunk = join(coreDir, "chunk-node-y0w0hq5m.js")
+const runtimeChunk = join(coreDir, "chunk-node-2kafthqr.js")
 if (!existsSync(runtimeChunk)) fail(`runtime FFI chunk not found: ${runtimeChunk}`)
 const runtimeSource = readFileSync(runtimeChunk, "utf8")
 if (!runtimeSource.includes('ios: "libopentui.dylib"'))

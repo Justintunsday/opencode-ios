@@ -1,8 +1,10 @@
 # OpenCode iOS port patch -- 0016
 # Title: use the real OpenTUI TUI on iPhoneOS when node:ffi is available
-# Upstream: anomalyco/opencode @ e8238bae9b807b72ecfc75afd3a9fe2e6b07b944 (v2.2.5)
-# Files: packages/cli/src/util/ios.ts, packages/cli/src/commands/handlers/default.ts,
-#        packages/cli/src/commands/handlers/mini.ts, packages/cli/vite.node.config.ts
+# Upstream: anomalyco/opencode @ 4e517ca4987fd57daffef1b47dd16c31c165b114 (v2.4.3)
+# Files: packages/cli/src/commands/handlers/default.ts
+#        packages/cli/src/commands/handlers/mini.ts
+#        packages/cli/src/util/ios.ts
+#        packages/cli/vite.node.config.ts
 # Depends on: 0011 (iOS TUI guidance) and 0012 (iOS line REPL), which introduced the
 #             unconditional iOS fallback branch this patch makes conditional.
 # Why: patches 0011/0012 route every iOS build to the line REPL / guidance path as soon as
@@ -28,27 +30,28 @@
 # Status: static/host verification only; the real TUI on the device is verified separately.
 
 diff --git a/packages/cli/src/commands/handlers/default.ts b/packages/cli/src/commands/handlers/default.ts
-index d8019e9..2586d57 100644
+index df1053bb..2196cda2 100644
 --- a/packages/cli/src/commands/handlers/default.ts
 +++ b/packages/cli/src/commands/handlers/default.ts
-@@ -15,17 +15,25 @@ import { Service } from "@opencode/client/effect/service"
+@@ -16,7 +16,13 @@ import { Service } from "@opencode/client/effect/service"
  import { OpenCode } from "@opencode/client/promise"
  import { findSession } from "../../session-target"
  import { errorMessage } from "../../util/error"
 -import { isInteractiveTTY, isIOS, isTUIRendererUnavailable, reportTUIUnavailable } from "../../util/ios"
 +import {
-+      hasNodeFFI,
-+      isInteractiveTTY,
-+      isIOS,
-+      isTUIRendererUnavailable,
-+      reportTUIUnavailable,
-+    } from "../../util/ios"
++  hasNodeFFI,
++  isInteractiveTTY,
++  isIOS,
++  isTUIRendererUnavailable,
++  reportTUIUnavailable,
++} from "../../util/ios"
  
  export default Runtime.handler(Commands, (input) =>
    Effect.gen(function* () {
-     const requestedDirectory = Option.getOrUndefined(input.directory)
-     const requestedServer = Option.getOrUndefined(input.server)
-     if (requestedDirectory !== undefined) process.chdir(requestedDirectory)
+@@ -36,10 +42,12 @@ export default Runtime.handler(Commands, (input) =>
+         })
+       process.chdir(requestedDirectory)
+     }
 -    // iPhoneOS has no OpenTUI native renderer (it needs Node >= 26.4 + node:ffi), so the full TUI
 -    // cannot start. With a terminal, fall back to the pure-JS line REPL; without one, explain the
 -    // supported headless interface instead of crashing inside the renderer with a stack trace.
@@ -63,7 +66,7 @@ index d8019e9..2586d57 100644
          yield* Effect.sync(reportTUIUnavailable)
          return
 diff --git a/packages/cli/src/commands/handlers/mini.ts b/packages/cli/src/commands/handlers/mini.ts
-index 0de1311..0e6594b 100644
+index 0de1311f..0e6594b6 100644
 --- a/packages/cli/src/commands/handlers/mini.ts
 +++ b/packages/cli/src/commands/handlers/mini.ts
 @@ -6,13 +6,21 @@ import { Updater } from "../../services/updater"
@@ -93,7 +96,7 @@ index 0de1311..0e6594b 100644
          yield* Effect.sync(reportTUIUnavailable)
          return
 diff --git a/packages/cli/src/util/ios.ts b/packages/cli/src/util/ios.ts
-index 44c2ea4..de75fda 100644
+index 44c2ea48..de75fdac 100644
 --- a/packages/cli/src/util/ios.ts
 +++ b/packages/cli/src/util/ios.ts
 @@ -1,8 +1,10 @@
@@ -158,7 +161,7 @@ index 44c2ea4..de75fda 100644
  }
  
 diff --git a/packages/cli/vite.node.config.ts b/packages/cli/vite.node.config.ts
-index 7839432..463d134 100644
+index 7839432a..463d1344 100644
 --- a/packages/cli/vite.node.config.ts
 +++ b/packages/cli/vite.node.config.ts
 @@ -170,6 +170,7 @@ const __filename = import.meta.filename

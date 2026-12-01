@@ -1,55 +1,159 @@
 # OpenCode iOS port patch -- 0005
-# Title: Node 22.9 node:sqlite API fallbacks (setReturnArrays, loadExtension)
-# Upstream: anomalyco/opencode @ e8238bae9b807b72ecfc75afd3a9fe2e6b07b944 (v2.2.5)
-# Files: packages/core/src/database/sqlite.node.ts
-# Why: Node 22.9's experimental node:sqlite StatementSync has no setReturnArrays (added in
-#      a later Node line) and DatabaseSync has no loadExtension (added in 22.13+/23). The
-#      SQL client calls both; without the fallback the first query throws
-#      TypeError: setReturnArrays is not a function and the server answers 500 on /api/info
-#      and /api/model. Map object rows to column-ordered arrays when the API is missing and
-#      report extension loading as unavailable instead of throwing a TypeError.
-# Test: node --experimental-sqlite opencode.mjs models / session list on stock Node 22.9.0
-#       (starts the embedded server and runs schema bootstrap + queries).
-# Status: required for the iPhoneOS runtime; newer Node lines keep the array fast path.
-
-diff --git a/packages/core/src/database/sqlite.node.ts b/packages/core/src/database/sqlite.node.ts
-index 9053a0d..ca6f0b6 100644
---- a/packages/core/src/database/sqlite.node.ts
-+++ b/packages/core/src/database/sqlite.node.ts
-@@ -45,10 +45,19 @@ const make = (options: Config) =>
-       Effect.withFiber<ReadonlyArray<ReadonlyArray<unknown>>, SqlError>((fiber) => {
-         const statement = native.prepare(query)
-         statement.setReadBigInts(Context.get(fiber.context, SqlClient.SafeIntegers))
--        statement.setReturnArrays(true)
-+        // Node 22.9 (the iPhoneOS runtime) predates StatementSync#setReturnArrays
-+        // (added in a later Node line). Fall back to object rows and map them to
-+        // column-ordered arrays, which is what the SQL client expects.
-+        const returnsArrays = typeof statement.setReturnArrays === "function"
-+        if (returnsArrays) statement.setReturnArrays(true)
-         try {
-+          const rows = statement.all(...(params as SQLInputValue[]))
-           return Effect.succeed(
--            statement.all(...(params as SQLInputValue[])) as unknown as ReadonlyArray<ReadonlyArray<unknown>>,
-+            (returnsArrays
-+              ? (rows as unknown as ReadonlyArray<ReadonlyArray<unknown>>)
-+              : (rows as Array<Record<string, unknown>>).map((row) => Object.values(row))) as ReadonlyArray<
-+              ReadonlyArray<unknown>
-+            >,
-           )
-         } catch (cause) {
-           return Effect.fail(
-@@ -62,7 +71,13 @@ const make = (options: Config) =>
-     const connection = Sqlite.makeConnection(run, runValues, {
-       loadExtension: (path: string) =>
-         Effect.try({
--          try: () => native.loadExtension(path),
-+          try: () => {
-+            // Node 22.9's DatabaseSync has no loadExtension method.
-+            if (typeof native.loadExtension !== "function") {
-+              throw new Error("sqlite extension loading is not supported by this Node runtime")
-+            }
-+            native.loadExtension(path)
-+          },
-           catch: (cause) =>
-             new SqlError({
-               reason: classifySqliteError(cause, { message: "Failed to load extension", operation: "loadExtension" }),
+# Title: SQLite API compatibility for legacy iOS Node runtimes
+# Upstream: anomalyco/opencode @ 4e517ca4987fd57daffef1b47dd16c31c165b114 (v2.4.3)
+# Why: The official CLI now uses @effect/sql-sqlite-node. Retain its connection and
+#      transaction handling while providing fallbacks for APIs added after Node 22.9.
+#      Node 18 uses the same adapter with the existing sql.js-backed iOS shim.
+# Test: CLI models and session list exercise migrations and queries on stock Node 22.9.
+#
+diff --git a/bun.lock b/bun.lock
+index 472d8c0a..a6439a46 100644
+--- a/bun.lock
++++ b/bun.lock
+@@ -1031,6 +1031,7 @@
+     "esbuild",
+   ],
+   "patchedDependencies": {
++    "@effect/sql-sqlite-node@4.1.0": "patches/@effect%2Fsql-sqlite-node@4.1.0.patch",
+     "@ai-sdk/openai-compatible@2.0.41": "patches/@ai-sdk%2Fopenai-compatible@2.0.41.patch",
+     "@modelcontextprotocol/client@2.4.0": "patches/@modelcontextprotocol%2Fclient@2.4.0.patch",
+     "@tanstack/virtual-core@3.17.8": "patches/@tanstack%2Fvirtual-core@3.17.8.patch",
+diff --git a/package.json b/package.json
+index e84b9953..c6f6d6d2 100644
+--- a/package.json
++++ b/package.json
+@@ -156,6 +156,7 @@
+     "solid-js": "catalog:"
+   },
+   "patchedDependencies": {
++    "@effect/sql-sqlite-node@4.1.0": "patches/@effect%2Fsql-sqlite-node@4.1.0.patch",
+     "@ai-sdk/openai-compatible@2.0.41": "patches/@ai-sdk%2Fopenai-compatible@2.0.41.patch",
+     "@dnd-kit/dom@0.5.0": "patches/@dnd-kit%2Fdom@0.5.0.patch",
+     "@npmcli/agent@4.0.2": "patches/@npmcli%2Fagent@4.0.2.patch",
+diff --git a/patches/@effect%2Fsql-sqlite-node@4.1.0.patch b/patches/@effect%2Fsql-sqlite-node@4.1.0.patch
+new file mode 100644
+index 00000000..e4462d66
+--- /dev/null
++++ b/patches/@effect%2Fsql-sqlite-node@4.1.0.patch
+@@ -0,0 +1,121 @@
++diff --git a/dist/SqliteClient.js b/dist/SqliteClient.js
++--- a/dist/SqliteClient.js
+++++ b/dist/SqliteClient.js
++@@ -31,7 +31,9 @@
++ import { classifySqliteError, SqlError } from "effect/sql/SqlError";
++ import * as Statement from "effect/sql/Statement";
++ import * as Stream from "effect/Stream";
++-import { backup as backupDatabase, DatabaseSync } from "node:sqlite";
+++import * as sqlite from "node:sqlite";
+++const { DatabaseSync } = sqlite;
+++const backupDatabase = Reflect.get(sqlite, "backup");
++ const ATTR_DB_SYSTEM_NAME = "db.system.name";
++ const MAX_BUSY_TIMEOUT = 2_147_483_647;
++ const NANOS_PER_MILLI = /*#__PURE__*/BigInt(1_000_000);
++@@ -116,7 +118,7 @@
++       return Effect.try({
++         try: () => {
++           statement.setReadBigInts(useSafeIntegers);
++-          if (!raw || statement.columns().length > 0) {
+++          if (!raw || typeof statement.columns !== "function" || statement.columns().length > 0) {
++             return statement.all(...params);
++           }
++           const result = statement.run(...params);
++@@ -135,34 +137,27 @@
++       return Effect.try({
++         try: () => {
++           statement.setReadBigInts(useSafeIntegers);
++-          return statement.all(...params);
+++          // The iOS Node 22.9 runtime predates setReturnArrays.
+++          if (typeof statement.setReturnArrays !== "function") {
+++            return statement.all(...params).map(row => Object.values(row));
+++          }
+++          statement.setReturnArrays(true);
+++          try {
+++            return statement.all(...params);
+++          } finally {
+++            statement.setReturnArrays(false);
+++          }
++         },
++         catch: cause => new SqlError({
++           reason: classifyError(cause, "Failed to execute statement", "execute")
++         })
++       });
++     });
++-    const runStatementValuesUnprepared = (statement, params) => Effect.withFiber(fiber => {
++-      const useSafeIntegers = Context.get(fiber.context, Client.SafeIntegers);
++-      return Effect.try({
++-        try: () => {
++-          statement.setReadBigInts(useSafeIntegers);
++-          statement.setReturnArrays(true);
++-          return statement.all(...params);
++-        },
++-        catch: cause => new SqlError({
++-          reason: classifyError(cause, "Failed to execute statement", "execute")
++-        })
++-      });
++-    });
++     const run = (sql, params, raw = false) => Effect.flatMap(Cache.get(prepareCache, sql), s => runStatement(s, params, raw));
++-    const runValues = (sql, params) => Effect.acquireUseRelease(Cache.get(prepareCache, sql), statement => {
++-      statement.setReturnArrays(true);
++-      return runStatementValues(statement, params);
++-    }, statement => Effect.sync(() => statement.setReturnArrays(false)));
++-    const runValuesUnprepared = (sql, params) => Effect.flatMap(prepare(sql), statement => runStatementValuesUnprepared(statement, params));
+++    const runValues = (sql, params) => Effect.flatMap(Cache.get(prepareCache, sql), statement => runStatementValues(statement, params));
+++    const runValuesUnprepared = (sql, params) => Effect.flatMap(prepare(sql), statement => runStatementValues(statement, params));
++     return identity({
++-      isTransaction: () => db.isTransaction,
+++      isTransaction: typeof db.isTransaction === "boolean" ? () => db.isTransaction : undefined,
++       execute(sql, params, transformRows) {
++         return transformRows ? Effect.map(run(sql, params), transformRows) : run(sql, params);
++       },
++@@ -186,14 +181,19 @@
++         return Effect.suspend(() => {
++           let totalPages = 0;
++           return Effect.tryPromise({
++-            try: () => backupDatabase(db, destination, {
++-              progress: progress => {
++-                totalPages = progress.totalPages;
+++            try: () => {
+++              if (typeof backupDatabase !== "function") {
+++                throw new Error("sqlite backup is not supported by this Node runtime");
++               }
++-            }).then(pages => ({
++-              totalPages: totalPages || pages,
++-              remainingPages: 0
++-            })),
+++              return backupDatabase(db, destination, {
+++                progress: progress => {
+++                  totalPages = progress.totalPages;
+++                }
+++              }).then(pages => ({
+++                totalPages: totalPages || pages,
+++                remainingPages: 0
+++              }));
+++            },
++             catch: cause => new SqlError({
++               reason: classifyError(cause, "Failed to backup database", "backup")
++             })
++@@ -202,7 +202,12 @@
++       },
++       loadExtension(path) {
++         return Effect.acquireUseRelease(Effect.sync(() => setLoadExtensionEnabled(db, true)), () => Effect.try({
++-          try: () => db.loadExtension(path),
+++          try: () => {
+++            if (typeof db.loadExtension !== "function") {
+++              throw new Error("sqlite extension loading is not supported by this Node runtime");
+++            }
+++            return db.loadExtension(path);
+++          },
++           catch: cause => new SqlError({
++             reason: classifyError(cause, "Failed to load extension", "loadExtension")
++           })
++@@ -220,7 +225,7 @@
++   } = Client.makeSqliteAcquirers({
++     connection: Effect.succeed(connection),
++     semaphore: yield* Semaphore.make(1),
++-    isTransaction: conn => conn.isTransaction()
+++    isTransaction: connection.isTransaction && (conn => conn.isTransaction())
++   });
++   return Object.assign(yield* Client.make({
++     driver: "sqlite-node",

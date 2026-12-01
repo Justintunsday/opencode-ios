@@ -3,8 +3,8 @@
 // The shipped iPhoneOS Node 18 runtime has no `node:sqlite` module. This module is
 // inlined into the iOS Node 18 bundle at build time (Vite virtual module, see
 // patches/opencode/0007-node18-ios-compat.patch) and provides the tiny slice of the
-// Node 22 `DatabaseSync`/`StatementSync` API that `packages/core/src/database/sqlite.node.ts`
-// uses, backed by sql.js (SQLite compiled to WebAssembly, MIT).
+// Node `DatabaseSync`/`StatementSync` API used by the patched Effect SQLite adapter,
+// backed by sql.js (SQLite compiled to WebAssembly, MIT).
 //
 // It is deliberately synchronous after a one-time WebAssembly init (top-level await), because
 // the SQLite client API it implements is synchronous. Persistence is a best-effort whole-file

@@ -1,5 +1,5 @@
 # OpenCode iOS: mobile layout and NewTerm rendering profile.
-# Applies after 0001..0017 to upstream e8238bae9b807b72ecfc75afd3a9fe2e6b07b944.
+# Applies after 0001..0017 to upstream 4e517ca4987fd57daffef1b47dd16c31c165b114.
 # No iPhoneOS SDK or new native runtime required; existing signed renderer is reused.
 # Design reference: pageton/tui-design-skill ec54092ea3a47fb3aafe3abc3363bc5e911d1a14.
 # Phone viewports keep the same focused composer across resizes, compact the home
@@ -15,7 +15,7 @@
 # Real NewTerm visual acceptance is separate from native frame/SSH protocol tests.
 
 diff --git a/packages/core/src/persistent-pty/binary.node.ts b/packages/core/src/persistent-pty/binary.node.ts
-index c070633..d2b341b 100644
+index c0706335..d2b341be 100644
 --- a/packages/core/src/persistent-pty/binary.node.ts
 +++ b/packages/core/src/persistent-pty/binary.node.ts
 @@ -1,6 +1,6 @@
@@ -27,7 +27,7 @@ index c070633..d2b341b 100644
  export async function resolveBinary() {
    return process.env.OPENCODE_PTY_BIN || "opencode-pty"
 diff --git a/packages/core/src/ripgrep/binary.ts b/packages/core/src/ripgrep/binary.ts
-index 6ee7798..15039af 100644
+index 6ee77982..15039af2 100644
 --- a/packages/core/src/ripgrep/binary.ts
 +++ b/packages/core/src/ripgrep/binary.ts
 @@ -126,7 +126,7 @@ export namespace RipgrepBinary {
@@ -40,10 +40,10 @@ index 6ee7798..15039af 100644
                  "ripgrep is not installed on this device and no iPhoneOS binary is bundled: " +
                    "install it with `apt install ripgrep` (or put `rg` on PATH)",
 diff --git a/packages/core/src/shell/select.ts b/packages/core/src/shell/select.ts
-index e178eb8..bee76cb 100644
+index f5513d11..df97711f 100644
 --- a/packages/core/src/shell/select.ts
 +++ b/packages/core/src/shell/select.ts
-@@ -128,7 +128,7 @@ async function unix() {
+@@ -135,7 +135,7 @@ async function unix() {
    const shells = text
      ? Array.from(new Set(text.split("\n").filter((line) => line.trim() && !line.startsWith("#"))))
      : ["/bin/bash", "/bin/zsh", "/bin/sh"]
@@ -52,7 +52,7 @@ index e178eb8..bee76cb 100644
    return Array.from(new Set([...shells, ...IOS_SHELLS]))
  }
  
-@@ -151,7 +151,7 @@ export function gitbash(options?: Options, bin?: string) {
+@@ -158,7 +158,7 @@ export function gitbash(options?: Options, bin?: string) {
  }
  
  function fallback(bin?: string) {
@@ -62,7 +62,7 @@ index e178eb8..bee76cb 100644
      if (shell) return shell
      // Last resort: the launcher's PATH prefix must provide a shell; a bare path
 diff --git a/packages/core/src/util/git-executable.ts b/packages/core/src/util/git-executable.ts
-index cb0c6c7..683c876 100644
+index cb0c6c79..683c8769 100644
 --- a/packages/core/src/util/git-executable.ts
 +++ b/packages/core/src/util/git-executable.ts
 @@ -6,10 +6,7 @@ import { which } from "./which.js"
@@ -87,18 +87,18 @@ index cb0c6c7..683c876 100644
      if (!git) throw new Error("git is not installed; install it with `apt install git` (rootless: /var/jb/usr/bin/apt)")
      return git
 diff --git a/packages/tui/src/app.tsx b/packages/tui/src/app.tsx
-index 569f217..04e91f2 100644
+index 637bcba0..ee9aa779 100644
 --- a/packages/tui/src/app.tsx
 +++ b/packages/tui/src/app.tsx
-@@ -112,6 +112,7 @@ import { SessionTerminalsProvider } from "./context/session-terminals"
+@@ -114,6 +114,7 @@ import { SessionTerminalsProvider } from "./context/session-terminals"
  import { ClientMcp } from "./context/client-mcp"
  import { PanelProvider, usePanel } from "./context/panel"
  import { SessionFrame } from "./component/session-frame"
 +import { mobileViewport, terminalRendererOptions } from "./util/mobile"
  import { createTuiClipboard } from "./clipboard"
  
- const appGlobalBindingCommands = ["session.list", "session.new", "open.menu"] as const
-@@ -216,6 +217,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
+ const appGlobalBindingCommands = ["session.list", "session.new", "open.menu", "terminal.suspend"] as const
+@@ -219,6 +220,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
    const global = yield* Global.Service
    const config = Config.resolve(yield* Effect.tryPromise(() => input.config.get()), {
      terminalSuspend: process.platform !== "win32",
@@ -106,7 +106,7 @@ index 569f217..04e91f2 100644
    })
    const headers = Service.headers(input.server.endpoint)
    const options = {
-@@ -251,10 +253,9 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
+@@ -254,10 +256,9 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
      Effect.gen(function* () {
        const options = {
          externalOutputMode: "passthrough",
@@ -118,7 +118,7 @@ index 569f217..04e91f2 100644
          autoFocus: false,
          openConsoleOnError: false,
          useMouse: config.mouse,
-@@ -1480,6 +1481,22 @@ function App() {
+@@ -1523,6 +1524,22 @@ function App() {
        </Show>
        <MigrationOverlay />
        <Toast />
@@ -143,7 +143,7 @@ index 569f217..04e91f2 100644
  }
 diff --git a/packages/tui/src/component/mobile-home.tsx b/packages/tui/src/component/mobile-home.tsx
 new file mode 100644
-index 0000000..b99b0db
+index 00000000..b99b0db8
 --- /dev/null
 +++ b/packages/tui/src/component/mobile-home.tsx
 @@ -0,0 +1,27 @@
@@ -175,13 +175,13 @@ index 0000000..b99b0db
 +  )
 +}
 diff --git a/packages/tui/src/component/prompt/index.tsx b/packages/tui/src/component/prompt/index.tsx
-index 075f037..825f5c4 100644
+index 3cf427bc..4f4e6584 100644
 --- a/packages/tui/src/component/prompt/index.tsx
 +++ b/packages/tui/src/component/prompt/index.tsx
-@@ -49,6 +49,7 @@ import { useToast } from "../../ui/toast"
+@@ -50,6 +50,7 @@ import { useToast } from "../../ui/toast"
  import { createFadeIn } from "../../util/signal"
  import { DialogSkill } from "../dialog-skill"
- import { useConfig, useCursorStyle } from "../../config"
+ import { useConfig, useCursorStyle, useNewDesigns } from "../../config"
 +import { mobileViewport } from "../../util/mobile"
  import { usePromptMove } from "./move"
  import { promptFilesForServer, resolvePastedAttachments } from "./local-attachment"
@@ -192,9 +192,9 @@ index 075f037..825f5c4 100644
    const dimensions = useTerminalDimensions()
 +  const viewport = createMemo(() => mobileViewport(dimensions().width, dimensions().height))
    const theme = useTheme()
+   const newDesigns = useNewDesigns()
    const { currentSyntax: syntax } = useThemes()
-   const animationsEnabled = createMemo(() => config.animations ?? true)
-@@ -1615,6 +1617,7 @@ export function Prompt(props: PromptProps) {
+@@ -1671,6 +1673,7 @@ export function Prompt(props: PromptProps) {
    })
  
    const placeholderText = createMemo(() => {
@@ -202,7 +202,7 @@ index 075f037..825f5c4 100644
      const value = (() => {
        if (store.mode === "shell") {
          if (!shell().length) return undefined
-@@ -1673,7 +1676,7 @@ export function Prompt(props: PromptProps) {
+@@ -1729,7 +1732,7 @@ export function Prompt(props: PromptProps) {
        }),
      }
    })
@@ -211,7 +211,7 @@ index 075f037..825f5c4 100644
  
    const promptBg = createMemo(() => theme.decrease(theme.background.raised.base))
  
-@@ -1690,9 +1693,9 @@ export function Prompt(props: PromptProps) {
+@@ -1746,9 +1749,9 @@ export function Prompt(props: PromptProps) {
            }}
          >
            <box
@@ -224,7 +224,7 @@ index 075f037..825f5c4 100644
              flexShrink={0}
              backgroundColor={promptBg()}
              flexGrow={1}
-@@ -1853,7 +1856,13 @@ export function Prompt(props: PromptProps) {
+@@ -1915,7 +1918,13 @@ export function Prompt(props: PromptProps) {
                cursorColor={disabled() ? theme.background.raised.base : theme.text.base}
                syntaxStyle={syntax()}
              />
@@ -239,7 +239,7 @@ index 075f037..825f5c4 100644
                <PromptMetadataRow
                  mode={store.mode}
                  agent={agentLabel()}
-@@ -1871,32 +1880,34 @@ export function Prompt(props: PromptProps) {
+@@ -1934,32 +1943,34 @@ export function Prompt(props: PromptProps) {
              </box>
            </box>
          </box>
@@ -298,7 +298,7 @@ index 075f037..825f5c4 100644
          <box width="100%" flexDirection="row" justifyContent="space-between" gap={2}>
            <Slot path="prompt.footer" input={footerInput()}>
              <Slot path="prompt.footer.status" input={footerInput()}>
-@@ -1945,22 +1956,31 @@ export function Prompt(props: PromptProps) {
+@@ -2008,22 +2019,31 @@ export function Prompt(props: PromptProps) {
                      </box>
                    </Match>
                    <Match when={true}>
@@ -346,10 +346,10 @@ index 075f037..825f5c4 100644
                    </Match>
                  </Switch>
 diff --git a/packages/tui/src/config/index.tsx b/packages/tui/src/config/index.tsx
-index 8af86e0..b9a5f0b 100644
+index 528d194d..d8f540fa 100644
 --- a/packages/tui/src/config/index.tsx
 +++ b/packages/tui/src/config/index.tsx
-@@ -287,7 +287,7 @@ export type Resolved = Omit<Info, "attention" | "cursor" | "keybinds" | "leader"
+@@ -291,7 +291,7 @@ export type Resolved = Omit<Info, "attention" | "cursor" | "keybinds" | "leader"
  
  export function resolve(
    input: Info,
@@ -357,8 +357,8 @@ index 8af86e0..b9a5f0b 100644
 +  options: { terminalSuspend: boolean; mobile?: boolean; environment?: Readonly<Record<string, string | undefined>> },
  ): Resolved {
    const tabsMode = input.tabs?.mode ?? (input.tabs?.enabled === undefined ? "auto" : input.tabs.enabled ? "on" : "off")
-   const keybinds: TuiKeybind.KeybindOverrides = { ...input.keybinds }
-@@ -303,6 +303,7 @@ export function resolve(
+   const environment = options.environment ?? process.env
+@@ -308,6 +308,7 @@ export function resolve(
  
    return {
      ...input,
@@ -366,7 +366,7 @@ index 8af86e0..b9a5f0b 100644
      attention: {
        notifications: input.attention?.notifications ?? false,
        sound: input.attention?.sound ?? false,
-@@ -316,8 +317,8 @@ export function resolve(
+@@ -321,8 +322,8 @@ export function resolve(
      leader: { timeout: input.leader?.timeout ?? 2000 },
      mouse: input.mouse ?? true,
      cursor: {
@@ -378,7 +378,7 @@ index 8af86e0..b9a5f0b 100644
      session: {
        ...input.session,
 diff --git a/packages/tui/src/feature-plugins/home/footer.tsx b/packages/tui/src/feature-plugins/home/footer.tsx
-index d31888c..e258f97 100644
+index d31888c2..e258f976 100644
 --- a/packages/tui/src/feature-plugins/home/footer.tsx
 +++ b/packages/tui/src/feature-plugins/home/footer.tsx
 @@ -3,6 +3,7 @@ import { createMemo, Match, Show, Switch } from "solid-js"
@@ -422,26 +422,26 @@ index d31888c..e258f97 100644
          flexShrink={0}
          gap={2}
 diff --git a/packages/tui/src/feature-plugins/prompt/footer.tsx b/packages/tui/src/feature-plugins/prompt/footer.tsx
-index a997d9a..494ba92 100644
+index e8ae34d7..1eba3534 100644
 --- a/packages/tui/src/feature-plugins/prompt/footer.tsx
 +++ b/packages/tui/src/feature-plugins/prompt/footer.tsx
-@@ -6,6 +6,7 @@ import { TextAttributes } from "@opentui/core"
- import { useInteractivity } from "../../context/interactivity"
+@@ -7,6 +7,7 @@ import { useInteractivity } from "../../context/interactivity"
  import { stringWidth } from "../../util/string-width"
  import { createGoal, GoalStatus } from "./goal"
+ import { busyCounts, busyTab } from "../../routes/session/composer/tabs"
 +import { mobileViewport } from "../../util/mobile"
  
  const money = new Intl.NumberFormat("en-US", {
    style: "currency",
-@@ -19,6 +20,7 @@ export function PromptFooter(props: {
+@@ -20,6 +21,7 @@ export function PromptFooter(props: {
    showDetails: boolean
  }) {
    const dimensions = useTerminalDimensions()
 +  const viewport = () => mobileViewport(dimensions().width, dimensions().height)
    const [liveHovered, setLiveHovered] = createSignal(false)
-   const subagents = createMemo(() => {
-     if (!props.sessionID) return 0
-@@ -66,6 +68,16 @@ export function PromptFooter(props: {
+   const counts = createMemo(() =>
+     props.sessionID
+@@ -61,6 +63,16 @@ export function PromptFooter(props: {
  
    return (
      <Switch>
@@ -457,9 +457,9 @@ index a997d9a..494ba92 100644
 +      </Match>
        <Match when={props.mode === "normal"}>
          <Switch>
-           <Match when={goal() || live() || status().length > 0}>
+           <Match when={goal() || live().length > 0 || status().length > 0}>
 diff --git a/packages/tui/src/routes/home.tsx b/packages/tui/src/routes/home.tsx
-index 71e7b64..18d4d95 100644
+index 74389ff3..71025128 100644
 --- a/packages/tui/src/routes/home.tsx
 +++ b/packages/tui/src/routes/home.tsx
 @@ -15,6 +15,8 @@ import { useTheme } from "../context/theme"
@@ -469,8 +469,8 @@ index 71e7b64..18d4d95 100644
 +import { MobileHome } from "../component/mobile-home"
 +import { mobileViewport } from "../util/mobile"
  
- let once = false
  const placeholder = {
+   normal: ["Fix a TODO in the codebase", "What is the tech stack of this project?", "Fix broken tests"],
 @@ -32,6 +34,7 @@ export function Home() {
    const data = useData()
    const location = useLocation()
@@ -479,7 +479,7 @@ index 71e7b64..18d4d95 100644
    const [logoWidth, setLogoWidth] = createSignal(0)
    // Global MCP elicitations can arrive without a session route, so keep them reachable from Home.
    const currentLocation = () => route.location ?? data.location.default()
-@@ -82,26 +85,43 @@ export function Home() {
+@@ -85,26 +88,43 @@ export function Home() {
      <>
        <box
          flexGrow={1}
@@ -536,26 +536,10 @@ index 71e7b64..18d4d95 100644
        <box width="100%" flexShrink={0}>
          <Slot path="home.footer" />
 diff --git a/packages/tui/src/routes/session/index.tsx b/packages/tui/src/routes/session/index.tsx
-index ce5d3cb..662f37a 100644
+index dcf51f0f..a768233e 100644
 --- a/packages/tui/src/routes/session/index.tsx
 +++ b/packages/tui/src/routes/session/index.tsx
-@@ -23,14 +23,7 @@ import { useTuiTerminalEnvironment } from "../../context/runtime"
- import { Spinner, SPINNER_FRAMES } from "../../component/spinner"
- import { PatchDiff } from "../../component/patch-diff"
- import { useTheme, useThemes } from "../../context/theme"
--import {
--  BoxRenderable,
--  ScrollBoxRenderable,
--  addDefaultParsers,
--  TextAttributes,
--  RGBA,
--  MouseEvent,
--} from "@opentui/core"
-+import { BoxRenderable, ScrollBoxRenderable, addDefaultParsers, TextAttributes, RGBA, MouseEvent } from "@opentui/core"
- import { Prompt, type PromptRef } from "../../component/prompt"
- import {
-   mediaHashFromUri,
-@@ -116,6 +109,7 @@ import {
+@@ -113,6 +113,7 @@ import {
  import { switchLabel } from "../../util/model"
  import { findMessageBoundary, messageNavigationSlack } from "./message-navigation"
  import { stringWidth } from "../../util/string-width"
@@ -563,7 +547,7 @@ index ce5d3cb..662f37a 100644
  import { useArgs } from "../../context/args"
  import { withTimestampedFallback } from "@opencode/util/session-title-fallback"
  import { SessionTurn } from "@opencode/util/session-turn"
-@@ -240,6 +234,7 @@ export function Session(props: {
+@@ -249,6 +250,7 @@ export function Session(props: {
  
    const renderer = useRenderer()
    const dimensions = useTerminalDimensions()
@@ -571,7 +555,7 @@ index ce5d3cb..662f37a 100644
    const thinkingMode = createMemo<ThinkingMode>(() => config.session?.thinking ?? "hide")
    const showScrollbar = createMemo(() => config.session?.scrollbar ?? false)
    const markdownMode = createMemo(() => config.session?.markdown ?? "rendered")
-@@ -258,7 +253,9 @@ export function Session(props: {
+@@ -267,7 +269,9 @@ export function Session(props: {
      enabled: () => props.sidebarVisible && dimensions().width - props.verticalTabsWidth <= 120 && !disabled(),
      commands: [{ bind: "escape,ctrl+c", title: "Close sidebar", group: "Session", run: props.onToggleSidebar }],
    }))
@@ -582,7 +566,7 @@ index ce5d3cb..662f37a 100644
    const models = createMemo(() => data.location.model.list(location()) ?? [])
  
    const scrollAcceleration = createMemo(() => getScrollAcceleration(config))
-@@ -1265,7 +1262,9 @@ export function Session(props: {
+@@ -1411,7 +1415,9 @@ export function Session(props: {
        },
        run: () => {
          const lastAssistantMessage = messagesBeforeRevert().findLast(
@@ -593,7 +577,7 @@ index ce5d3cb..662f37a 100644
          )
          if (!lastAssistantMessage) {
            toast.show({ message: "No assistant messages found", variant: "error" })
-@@ -1502,9 +1501,9 @@ export function Session(props: {
+@@ -1667,9 +1673,9 @@ export function Session(props: {
          <box
            flexGrow={1}
            minHeight={0}
@@ -606,7 +590,7 @@ index ce5d3cb..662f37a 100644
          >
            <Show when={session()}>
              <box flexGrow={1} minHeight={0} position="relative">
-@@ -1569,9 +1568,7 @@ export function Session(props: {
+@@ -1737,9 +1743,7 @@ export function Session(props: {
                    onMouseOut={() => setLatestHovered(false)}
                    onMouseUp={toBottom}
                  >
@@ -617,7 +601,7 @@ index ce5d3cb..662f37a 100644
                      Jump to latest ↓
                    </text>
                  </box>
-@@ -1617,12 +1614,7 @@ export function Session(props: {
+@@ -1785,12 +1789,7 @@ export function Session(props: {
                      }}
                    </Show>
                  </Match>
@@ -631,7 +615,7 @@ index ce5d3cb..662f37a 100644
                    <SessionLocationMissing
                      directory={session()!.location.directory}
                      projectID={session()!.projectID}
-@@ -2916,9 +2908,7 @@ function BlockTool(props: BlockToolProps) {
+@@ -3117,9 +3116,7 @@ function BlockTool(props: BlockToolProps) {
                <Show
                  when={props.spinner}
                  fallback={
@@ -642,7 +626,7 @@ index ce5d3cb..662f37a 100644
                      {title()}
                    </text>
                  }
-@@ -3106,11 +3096,7 @@ function ShellDisplay(props: {
+@@ -3319,11 +3316,7 @@ function ShellDisplay(props: {
            <Show
              when={isRunning()}
              fallback={
@@ -655,7 +639,7 @@ index ce5d3cb..662f37a 100644
                  {limitedInput()}
                </text>
              }
-@@ -3211,7 +3197,9 @@ function Read(props: ToolProps) {
+@@ -3424,7 +3417,9 @@ function Read(props: ToolProps) {
          Read {pathFormatter.format(stringValue(props.input.path))}
          <Show when={props.input.offset !== undefined || props.input.limit !== undefined}>
            :{finiteNumber(props.input.offset) || 1}-
@@ -667,7 +651,7 @@ index ce5d3cb..662f37a 100644
        </InlineTool>
        <For each={loaded()}>
 diff --git a/packages/tui/src/ui/dialog.tsx b/packages/tui/src/ui/dialog.tsx
-index fe5da51..d2b8c39 100644
+index 3692af5b..f800793a 100644
 --- a/packages/tui/src/ui/dialog.tsx
 +++ b/packages/tui/src/ui/dialog.tsx
 @@ -20,6 +20,7 @@ import { useToast } from "./toast"
@@ -693,22 +677,9 @@ index fe5da51..d2b8c39 100644
          left={0}
          top={0}
          backgroundColor={RGBA.fromInts(0, 0, 0, 150)}
-@@ -111,11 +118,7 @@ export function DialogHeader(
-         </text>
-       )}
-       {props.children}
--      <text
--        fg={theme.text.muted}
--        flexShrink={0}
--        onMouseUp={() => (props.onClose ?? dialog.clear)()}
--      >
-+      <text fg={theme.text.muted} flexShrink={0} onMouseUp={() => (props.onClose ?? dialog.clear)()}>
-         {props.closeLabel ?? "esc"}
-       </text>
-     </box>
 diff --git a/packages/tui/src/util/mobile.ts b/packages/tui/src/util/mobile.ts
 new file mode 100644
-index 0000000..4e92041
+index 00000000..4e920419
 --- /dev/null
 +++ b/packages/tui/src/util/mobile.ts
 @@ -0,0 +1,31 @@
@@ -745,7 +716,7 @@ index 0000000..4e92041
 +}
 diff --git a/packages/tui/test/__snapshots__/mobile-ui.test.tsx.snap b/packages/tui/test/__snapshots__/mobile-ui.test.tsx.snap
 new file mode 100644
-index 0000000..2d5952d
+index 00000000..2d5952dc
 --- /dev/null
 +++ b/packages/tui/test/__snapshots__/mobile-ui.test.tsx.snap
 @@ -0,0 +1,17 @@
@@ -767,10 +738,10 @@ index 0000000..2d5952d
 +"
 +`;
 diff --git a/packages/tui/test/app-lifecycle.test.tsx b/packages/tui/test/app-lifecycle.test.tsx
-index 959bdfa..dc313f1 100644
+index 43edb0b0..c4323888 100644
 --- a/packages/tui/test/app-lifecycle.test.tsx
 +++ b/packages/tui/test/app-lifecycle.test.tsx
-@@ -1389,10 +1389,10 @@ test("ctrl+c dismisses autocomplete and shell mode before exiting", async () =>
+@@ -1502,10 +1502,10 @@ test("ctrl+c dismisses autocomplete and shell mode before exiting", async () =>
  
  test.skipIf(process.platform === "win32").each(["manual", "select"] as const)(
    "selection copy and pane management respect %s mode in the prompt and terminal pane",
@@ -785,7 +756,7 @@ index 959bdfa..dc313f1 100644
      setup.renderer.start()
      const ready = Promise.withResolvers<void>()
      const session = {
-@@ -1987,9 +1987,7 @@ test("free usage limit offers OpenCode Go once per 24h, transitions Subscribe to
+@@ -2104,9 +2104,7 @@ test("free usage limit offers OpenCode Go once per 24h, transitions Subscribe to
    setup.mockInput.pressEnter()
    await setup.waitForFrame((frame) => frame.includes("GOGO-1234"))
    expect(openSpy).toHaveBeenCalledWith("https://opencode.ai/go")
@@ -796,7 +767,7 @@ index 959bdfa..dc313f1 100644
    const connectFrame = setup.captureCharFrame()
    expect(connectFrame).toContain("OpenCode Console account")
    expect(connectFrame).not.toContain("Enter Go API key")
-@@ -2278,7 +2276,13 @@ test("free usage limit Subscribe handles mid-auth/mid-sync Escape, sync failure,
+@@ -2395,7 +2393,13 @@ test("free usage limit Subscribe handles mid-auth/mid-sync Escape, sync failure,
      created: 6,
      type: "session.step.started",
      durable: { aggregateID: session.id, seq: 6, version: 1 },
@@ -811,7 +782,7 @@ index 959bdfa..dc313f1 100644
    })
    setup.events.emit({
      id: "evt_free_limit_expired_fail",
-@@ -2801,7 +2805,7 @@ test.each([44, 100])(
+@@ -2916,7 +2920,7 @@ test.each([44, 100])(
      await setup.ready
      await setup.waitForFrame((frame) => frame.includes("Retrying in 3s"))
      expect(setup.captureCharFrame()).toContain("attempt 2")
@@ -820,14 +791,9 @@ index 959bdfa..dc313f1 100644
      expect(setup.captureCharFrame()).not.toContain("Error:")
      await setup.waitForFrame((frame) => frame.includes("Retrying in 2s"), { maxPasses: 200 })
      await setup.waitForFrame((frame) => frame.includes("Retrying in 1s"), { maxPasses: 200 })
-@@ -2845,4 +2849,3 @@ test.each([44, 100])(
-   },
-   15_000,
- )
--
 diff --git a/packages/tui/test/mobile-terminal.test.ts b/packages/tui/test/mobile-terminal.test.ts
 new file mode 100644
-index 0000000..e8d02d6
+index 00000000..e8d02d67
 --- /dev/null
 +++ b/packages/tui/test/mobile-terminal.test.ts
 @@ -0,0 +1,101 @@
@@ -934,7 +900,7 @@ index 0000000..e8d02d6
 +})
 diff --git a/packages/tui/test/mobile-ui.test.tsx b/packages/tui/test/mobile-ui.test.tsx
 new file mode 100644
-index 0000000..8d4fad6
+index 00000000..8d4fad68
 --- /dev/null
 +++ b/packages/tui/test/mobile-ui.test.tsx
 @@ -0,0 +1,64 @@

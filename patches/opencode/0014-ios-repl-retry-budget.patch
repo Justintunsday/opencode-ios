@@ -1,6 +1,6 @@
 # OpenCode iOS port patch -- 0014
 # Title: iOS line REPL: 3 attempts per turn (2 retries) + short first-turn warm-up
-# Upstream: anomalyco/opencode @ e8238bae9b807b72ecfc75afd3a9fe2e6b07b944 (v2.2.5)
+# Upstream: anomalyco/opencode @ 4e517ca4987fd57daffef1b47dd16c31c165b114 (v2.4.3)
 # Requires: patches 0001-0013 applied first.
 # Files: packages/cli/src/ios-repl.ts
 # Why (device-reported): the patch-0013 REPL retried a failed turn only once (2 attempts), but on the
@@ -21,7 +21,7 @@
 # Status: iOS-only; non-iOS behavior unchanged.
 
 diff --git a/packages/cli/src/ios-repl.ts b/packages/cli/src/ios-repl.ts
-index acd80fb..c3a7466 100644
+index fcba9703..4fed3c69 100644
 --- a/packages/cli/src/ios-repl.ts
 +++ b/packages/cli/src/ios-repl.ts
 @@ -34,7 +34,11 @@ const HELP = `commands:
@@ -43,18 +43,18 @@ index acd80fb..c3a7466 100644
    let resolveDone: (() => void) | undefined
 +  let warmed = false
    const pending: string[] = []
-   // The run pipeline must not consume stdin: the REPL owns it.
-   process.env.OPENCODE_RUN_SKIP_STDIN = "1"
-@@ -92,7 +97,7 @@ export async function runIOSRepl(options: ReplOptions) {
-     busy = true
+   let turnAbort: AbortController | undefined
+ 
+@@ -93,7 +98,7 @@ export async function runIOSRepl(options: ReplOptions) {
+     turnAbort = controller
      rl.pause()
      let attempt = 0
--    while (!finished) {
-+    while (!finished && attempt < MAX_ATTEMPTS) {
+-    while (!finished && !controller.signal.aborted) {
++    while (!finished && !controller.signal.aborted && attempt < MAX_ATTEMPTS) {
        attempt++
        let server: ServerConnection.Resolved | undefined
        let error: string | undefined
-@@ -109,6 +114,10 @@ export async function runIOSRepl(options: ReplOptions) {
+@@ -110,6 +115,10 @@ export async function runIOSRepl(options: ReplOptions) {
          // Fresh connection per turn/attempt: exactly like a separate `opencode run` process.
          server = await resolveServer()
          resolved = true
@@ -63,9 +63,9 @@ index acd80fb..c3a7466 100644
 +          await new Promise((resolve) => setTimeout(resolve, FIRST_TURN_WARMUP_MS))
 +        }
          process.exitCode = 0
-         await runNonInteractiveWithOptions(
+         await runNonInteractive(
            {
-@@ -144,12 +153,17 @@ export async function runIOSRepl(options: ReplOptions) {
+@@ -147,12 +156,17 @@ export async function runIOSRepl(options: ReplOptions) {
          break
        }
        const retryable = !resolved || Boolean(error && TRANSPORT_ERROR.test(error)) || transport

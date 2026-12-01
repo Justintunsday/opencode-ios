@@ -17,7 +17,7 @@ workflows and patches in this repository.
 
 ## Upstream pins (see `UPSTREAM.lock`)
 
-- OpenCode: `anomalyco/opencode` `e8238bae9b807b72ecfc75afd3a9fe2e6b07b944` (v2.2.5, Bun 1.4.4 baseline, MIT).
+- OpenCode: `anomalyco/opencode` `4e517ca4987fd57daffef1b47dd16c31c165b114` (v2.4.3, Bun 1.4.4 baseline, MIT).
 - Bun: `oven-sh/bun` `d7d941c045fe75950910a93752603ca86c2731a4` (1.4.4) 鈥?used only for the
   OpenCode *host* build tooling; it is **not** the iOS runtime.
 - Node.js mobile patches: `nodejs-mobile/nodejs-mobile` branch `update22-9-0`
