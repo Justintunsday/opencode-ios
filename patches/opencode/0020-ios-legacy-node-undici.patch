@@ -1,0 +1,68 @@
+# OpenCode iOS port patch -- 0020
+# Title: Use a supported HTTP client on the older iOS Node runtimes
+# Upstream: anomalyco/opencode @ 4e517ca4987fd57daffef1b47dd16c31c165b114 (v2.4.3)
+# Why: The official client imports undici at startup for mutual TLS. Its v8 client
+#      requires Node APIs absent from the iOS Node 18 and early Node 22 builds.
+#      Keep the official TLS integration and use the separately pinned v6 client
+#      for those builds. The iOS Node 26 build uses the upstream dependency.
+#
+diff --git a/bun.lock b/bun.lock
+index a6439a46..d098068b 100644
+--- a/bun.lock
++++ b/bun.lock
+@@ -10,6 +10,7 @@
+         "typescript": "catalog:",
+       },
+       "devDependencies": {
++        "undici-ios-legacy": "npm:undici@6.29.1",
+         "@ast-grep/cli": "0.44.0",
+         "@hona/strobe": "catalog:",
+         "@opencode/client": "workspace:*",
+@@ -4335,6 +4336,7 @@
+     "unbox-primitive": ["unbox-primitive@1.1.0", "", { "dependencies": { "call-bound": "^1.0.3", "has-bigints": "^1.0.2", "has-symbols": "^1.1.0", "which-boxed-primitive": "^1.1.1" } }, "sha512-nWJ91DjeOkej/TA8pXQ3myruKpKEYgqvpw9lz4OPHj/NWFNluYrjbz9j01CJ8yKQd2g4jFoOkINCTW2I5LEEyw=="],
+ 
+     "undici": ["undici@8.12.3", "", {}, "sha512-+fdndUTwBP86cVjihTp21hZHo7d6oj1c/47XPA3lL8mM0XHs+C4EkcjmgRsFnFk2f/UONGDy9ItBItmXsLOQHw=="],
++    "undici-ios-legacy": ["undici@6.29.1", "", {}, "sha512-EvRlUt/QqAEvXdQeRMYUfwOQsfzpDztykrG2owGEE/rBOBoYv9uF39ZzsNDh4lTFHhTr2XOZjKkYgueD12ZmGA=="],
+ 
+     "undici-types": ["undici-types@7.16.0", "", {}, "sha512-Zz+aZWSj8LE6zoxD+xrjh4VfkIG8Ya6LvYkZqtUQGJPZjYl53ypCaUwWqo7eI0x66KBGeRo+mlBEkMSeSZ38Nw=="],
+ 
+diff --git a/package.json b/package.json
+index c6f6d6d2..685425e9 100644
+--- a/package.json
++++ b/package.json
+@@ -107,6 +107,7 @@
+     }
+   },
+   "devDependencies": {
++    "undici-ios-legacy": "npm:undici@6.29.1",
+     "@ast-grep/cli": "0.44.0",
+     "@hona/strobe": "catalog:",
+     "@opencode/client": "workspace:*",
+diff --git a/packages/cli/vite.node.config.ts b/packages/cli/vite.node.config.ts
+index 463d1344..1c100c5b 100644
+--- a/packages/cli/vite.node.config.ts
++++ b/packages/cli/vite.node.config.ts
+@@ -421,6 +421,7 @@ export type NodeBuildInput = {
+ 
+ export function mainConfig(input: NodeBuildInput): UserConfig {
+   const node18 = process.env.OPENCODE_IOS_NODE18 === "1"
++  const legacyIos = input.target.ios && process.env.OPENCODE_IOS_NODE26 !== "1"
+   return defineConfig({
+     root: dir,
+     plugins: [
+@@ -439,7 +440,14 @@ export function mainConfig(input: NodeBuildInput): UserConfig {
+         },
+       }),
+     ],
+-    resolve,
++    resolve: {
++      ...resolve,
++      alias: [
++        // OpenCode's TLS transport imports undici at startup. Version 8 needs newer Node APIs.
++        ...(legacyIos ? [{ find: "undici", replacement: "undici-ios-legacy" }] : []),
++        ...resolve.alias,
++      ],
++    },
+     esbuild: { jsx: "automatic" },
+     define: {
+       OPENCODE_VERSION: JSON.stringify(input.version),
