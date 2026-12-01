@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
 # Build, sign and statically validate an iPhoneOS arm64 `libopentui.dylib` from the pinned
-# OpenTUI source (Phase C prep for the real TUI). The library is NOT device-verified and is NOT
-# loaded by CI: it can only be consumed once the Node 26 iPhoneOS runtime exists and the CLI
-# ships it as an asset and loads it through `node:ffi` (Phase D).
+# OpenTUI source. The Node 26 CLI ships it as an asset and loads it through `node:ffi`.
 #
 #   scripts/build-opentui-ios.sh fetch    # clone pinned OpenTUI, apply patches, unpack Zig deps
-#   scripts/build-opentui-ios.sh zig      # install pinned Zig 0.16.0 (sha256-verified)
+#   scripts/build-opentui-ios.sh zig      # install pinned Zig 0.17.1 (sha256-verified)
 #   scripts/build-opentui-ios.sh build    # zig build -Dlibrary-target=aarch64-ios.15.0 ...
 #   scripts/build-opentui-ios.sh package  # clang-link from Zig static lib, codesign, validate
 #   scripts/build-opentui-ios.sh validate # static validation only (existing dylib)
@@ -33,13 +31,13 @@ DIST="$(absolute_path "${OPENTUI_DIST:-$ROOT/dist/opentui-ios-renderer}")"
 IOS_SDK="${IOS_SDK_PATH:-}"
 
 OPENTUI_REPO="${OPENTUI_REPO:-https://github.com/anomalyco/opentui.git}"
-OPENTUI_REF="${OPENTUI_REF:-v0.8.0}"
-OPENTUI_COMMIT="${OPENTUI_COMMIT:-738067f47e940dcec3f5aab74868908574335c6c}"
+OPENTUI_REF="${OPENTUI_REF:-v0.9.9}"
+OPENTUI_COMMIT="${OPENTUI_COMMIT:-c93d6f5a57c6d206399d2506aa7e05153b88ffd5}"
 
-ZIG_VERSION="0.16.0"
-ZIG_MACOS_AARCH64_SHA256="b23d70deaa879b5c2d486ed3316f7eaa53e84acf6fc9cc747de152450d401489"
-ZIG_MACOS_X86_64_SHA256=""
-ZIG_LINUX_X86_64_SHA256="70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00"
+ZIG_VERSION="0.17.1"
+ZIG_MACOS_AARCH64_SHA256="75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d"
+ZIG_MACOS_X86_64_SHA256="9af07b20319fbd0c92ee46ad23e81d6a782b1aaea2cfb8dcbff35f1d2c7ddbb7"
+ZIG_LINUX_X86_64_SHA256="3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"
 # Community mirrors first (ziglang.org asks CI to spread load); ziglang.org is the last resort.
 ZIG_MIRRORS=(
   "https://pkg.hexops.org/zig"
@@ -53,7 +51,6 @@ ZIG_MIRRORS=(
 
 TARGET="${OPENTUI_IOS_TARGET:-aarch64-ios.15.0}"
 MAX_MINOS="${OPENTUI_IOS_MAX_MINOS:-16.1.1}"
-UUCODE_TABLES_GZ="$PATCHES_DIR/files/uucode-tables.zig.gz"
 DYLIB_NAME="libopentui.dylib"
 ARTIFACT_NAME="opentui-ios-renderer"
 
@@ -86,6 +83,7 @@ zig_archive() {
 zig_expected_sha() {
   case "$(zig_archive)" in
     "zig-aarch64-macos-$ZIG_VERSION.tar.xz") echo "$ZIG_MACOS_AARCH64_SHA256" ;;
+    "zig-x86_64-macos-$ZIG_VERSION.tar.xz") echo "$ZIG_MACOS_X86_64_SHA256" ;;
     "zig-x86_64-linux-$ZIG_VERSION.tar.xz") echo "$ZIG_LINUX_X86_64_SHA256" ;;
     *) die "no pinned Zig sha256 for $(zig_archive)" ;;
   esac
@@ -194,7 +192,7 @@ ensure_compiler_rt() {
   # compiler-rt sub-compilation. Otherwise LLVM turns memset's byte loop into
   # a tail call to memset itself (device spindump + disassembly: infinite loop).
   # Keep a new cache name so an older recursive archive can never be reused.
-  archive="$BUILD_DIR/compiler_rt/libcompiler_rt-$TARGET-nobuiltin.a"
+  archive="$BUILD_DIR/compiler_rt/libcompiler_rt-$ZIG_VERSION-$TARGET-nobuiltin.a"
   if [ -f "$archive" ]; then
     echo "$archive"
     return 0
@@ -229,22 +227,14 @@ cmd_build() {
   log "iPhoneOS SDK: $IOS_SDK"
   log "SDK version: $(xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || echo unknown)"
 
-  # Vendored pre-generated uucode tables: the iOS build must not compile/run the native
-  # uucode_generate host tool, because the global --sysroot (iPhoneOS SDK) would otherwise be
-  # applied to that host executable and it would link against iPhoneOS libSystem.
-  [ -f "$UUCODE_TABLES_GZ" ] || die "missing vendored uucode tables: $UUCODE_TABLES_GZ"
-  log "extracting vendored uucode tables (skips the host table generator)"
-  gzip -dc "$UUCODE_TABLES_GZ" >"$SRC/packages/native/uucode-tables.zig" ||
-    die "failed to extract vendored uucode tables"
-
   local logfile="$BUILD_DIR/zig-build.log"
   mkdir -p "$BUILD_DIR"
-  log "zig build -Dlibrary-target=$TARGET -Doptimize=ReleaseFast (log: $logfile)"
+  log "zig build -Dlibrary-target=$TARGET -Doptimize=fast (log: $logfile)"
   set +e
   (
     cd "$SRC/packages/native"
     ZIG_GLOBAL_CACHE_DIR="$BUILD_DIR/zig-cache/global" ZIG_LOCAL_CACHE_DIR="$BUILD_DIR/zig-cache/local" \
-      "$bin" build -Dlibrary-target="$TARGET" -Doptimize=ReleaseFast -Dios-sdk="$IOS_SDK" -Duucode-tables=uucode-tables.zig --summary all
+      "$bin" build -Dlibrary-target="$TARGET" -Doptimize=fast -Dios-sdk="$IOS_SDK" -Dvideo=false --summary all
   ) >"$logfile" 2>&1
   local rc=$?
   set -e

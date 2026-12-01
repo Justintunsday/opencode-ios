@@ -1,58 +1,13 @@
-# OpenTUI iOS port patch -- 0001
-# Title: add aarch64-ios (iPhoneOS) library target + iPhoneOS SDK wiring
-# Upstream: anomalyco/opentui @ v0.8.0 (commit 738067f47e940dcec3f5aab74868908574335c6c)
-# Files: packages/native/build.zig, packages/native/src/clipboard/host.zig,
-#        packages/native/src/miniaudio_shim_ios.m (new),
-#        packages/native/src/opentui_ios_stubs.c (new)
-# Why: OpenTUI v0.8.0 ships native libraries for linux/macos/windows only. The port needs an
-#      iPhoneOS arm64 libopentui.dylib that the Node 26 iOS runtime can load via node:ffi
-#      (Phase C/D). This patch adds the target, the Apple-SDK wiring and the workarounds for
-#      Zig 0.16.0`s Darwin/iOS toolchain gaps:
-#      - SUPPORTED_TARGETS gains aarch64-ios.15.0 (output_name aarch64-ios); the custom-target
-#        fallback already accepted arbitrary Zig target strings.
-#      - new -Dios-sdk=... / IOS_SDK_PATH resolution (iPhoneOS*.sdk with CoreFoundation/ImageIO/
-#        CoreAudio/AudioToolbox); buildTarget refuses iOS targets without it with a clear message.
-#      - .ios arms for the miniaudio/image/libwebp C flags (-isysroot <iPhoneOS.sdk>). On iOS the
-#        miniaudio CoreAudio backend includes <AVFoundation/AVFoundation.h> and uses Objective-C
-#        (AVAudioSession), so the iOS target compiles src/miniaudio_shim_ios.m (an Objective-C
-#        translation unit including miniaudio_shim.c); other targets compile the C shim directly.
-#      - iPhoneOS framework linking: CoreFoundation, CoreAudio, AudioToolbox, Foundation,
-#        AVFoundation (no AppKit/UIKit), SDK include/framework search paths and the SDK usr/lib
-#        library path so the linker finds the SDK libSystem stub. No global `zig build --sysroot`
-#        is passed (it would apply to every compilation unit, including the host tool and Zig`s
-#        bundled libc++ sub-build); explicit -isysroot flags only go to the C/ObjC shims.
-#      - C++ (yoga) on iOS is a hybrid: Zig 0.16.0 cannot build its bundled libc++ for
-#        aarch64-ios (the libc++ sub-build gets no libc headers and dies in __mbstate_t.h), and
-#        the SDK libc++ headers do not compile against Zig`s Darwin libc headers (C23
-#        ::nullptr_t). So the C++ sources are compiled with Zig`s bundled libc++/libc++abi
-#        headers (via -I, plus the configuration defines Zig normally passes when it builds
-#        libc++ itself: ABI version 1, hardening mode, feature macros) while linking the
-#        iPhoneOS SDK`s libc++/libc++abi stubs (.tbd) supplied as linker inputs; no bundled
-#        libc++ sub-build is created.
-#      - translate-c steps (miniaudio.h, yoga-bridge.h, opentui.h) get explicit iPhoneOS SDK
-#        include and framework search paths (translate-c does not use the target sysroot).
-#      - new -Duucode-tables=<path> option: the iOS build passes a pre-generated uucode tables.zig
-#        (vendored in patches/opentui-ios/files/uucode-tables.zig.gz, generated once with Zig 0.16.0)
-#        so the build skips the native uucode_generate host executable entirely (no host tools in
-#        the iOS build graph).
-#      - src/opentui_ios_stubs.c provides _dyld_get_image_header_containing_address, a private
-#        macOS-only dyld symbol referenced by Zig std debug self-info but absent on iPhoneOS.
-#      - clipboard: iPhoneOS keeps the "unsupported" clipboard path (the macOS implementation is
-#        the AppKit NSPasteboard shim, which does not exist on iOS); the worker-thread compile
-#        switch gains an .ios arm.
-#      - ghostty VT stays disabled for iOS (existing availability check: non-linux/macos/windows).
-# Test: zig build -Dlibrary-target=aarch64-ios.15.0 -Doptimize=ReleaseFast -Dios-sdk=$IOS_SDK
-#       -Duucode-tables=uucode-tables.zig from packages/native on macos-15 with Zig 0.16.0;
-#       scripts/build-opentui-ios.sh extracts the tables and runs build + static validation.
-#       Result: green CI run 41313516105, libopentui.dylib 3,785,600 bytes, sha256
-#       95d84e79788edfa1c6362e49e868400c736164b40b6ced26d63f8f3c2761c35e.
-#       Status: build feasibility only -- NOT device-verified; loading via node:ffi is Phase D.
-
+# Build the OpenTUI 0.9.9 native renderer for iPhoneOS arm64.
+# Select the iPhoneOS SDK and system frameworks for the renderer and C translation.
+# Use the system C++ runtime, disable the AppKit clipboard, and compile audio as Objective-C.
+# Keep the upstream static and shared outputs for the signed clang/ld64 packaging step.
+#
 diff --git a/packages/native/build.zig b/packages/native/build.zig
-index c2d5b1e..70a6305 100644
+index 0897ad6..4ded513 100644
 --- a/packages/native/build.zig
 +++ b/packages/native/build.zig
-@@ -27,10 +27,14 @@ const SUPPORTED_TARGETS = [_]SupportedTarget{
+@@ -20,6 +20,7 @@ const SUPPORTED_TARGETS = [_]SupportedTarget{
      .{ .zig_target = "aarch64-macos.13.0", .output_name = "aarch64-macos", .description = "macOS aarch64 (Apple Silicon)" },
      .{ .zig_target = "x86_64-windows-gnu", .output_name = "x86_64-windows", .description = "Windows x86_64" },
      .{ .zig_target = "aarch64-windows-gnu", .output_name = "aarch64-windows", .description = "Windows aarch64" },
@@ -60,14 +15,7 @@ index c2d5b1e..70a6305 100644
  };
  
  const DEFAULT_MACOS_SDK_PATH = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk";
- 
-+// Set once in build() from -Duucode-tables=...; read by applyDependencies for every module.
-+var uucode_tables_option: ?std.Build.LazyPath = null;
-+
- const LIB_NAME = "opentui";
- const ROOT_SOURCE_FILE = "src/lib.zig";
- const GHOSTTY_VT_VERSION = "0.1.0-dev+b988efcf";
-@@ -167,11 +171,55 @@ fn printMissingMacOSSDK(target_description: []const u8) void {
+@@ -173,11 +174,55 @@ fn printMissingMacOSSDK(target_description: []const u8) void {
      );
  }
  
@@ -123,7 +71,7 @@ index c2d5b1e..70a6305 100644
  ) void {
      const c_flags: []const []const u8 = switch (target.result.os.tag) {
          .macos => blk: {
-@@ -182,13 +230,23 @@ fn addMiniaudioShim(
+@@ -188,13 +233,23 @@ fn addMiniaudioShim(
              flags[3] = macos_sdk_path.?;
              break :blk flags;
          },
@@ -148,7 +96,7 @@ index c2d5b1e..70a6305 100644
          .flags = c_flags,
      });
  }
-@@ -200,9 +258,16 @@ fn appendCFlags(b: *std.Build, base: []const []const u8, extra: []const []const
+@@ -206,9 +261,16 @@ fn appendCFlags(b: *std.Build, base: []const []const u8, extra: []const []const
      return flags;
  }
  
@@ -166,7 +114,7 @@ index c2d5b1e..70a6305 100644
          else => &.{ "-std=c99", "-ffp-contract=off", "-fvisibility=hidden" },
      };
  
-@@ -227,6 +292,7 @@ fn addImageShim(b: *std.Build, module: *std.Build.Module, target: std.Build.Reso
+@@ -233,6 +295,7 @@ fn addImageShim(b: *std.Build, module: *std.Build.Module, target: std.Build.Reso
      // is separate from our coefficient-copy alignment patch. See vendor/stb/README.md.
      const resize_flags: []const []const u8 = switch (target.result.os.tag) {
          .macos => &.{ "-std=c99", "-ffp-contract=off", "-fvisibility=hidden", "-fno-sanitize=bounds", "-isysroot", macos_sdk_path.? },
@@ -174,7 +122,7 @@ index c2d5b1e..70a6305 100644
          else => &.{ "-std=c99", "-ffp-contract=off", "-fvisibility=hidden", "-fno-sanitize=bounds" },
      };
      module.addCSourceFile(.{
-@@ -236,6 +302,7 @@ fn addImageShim(b: *std.Build, module: *std.Build.Module, target: std.Build.Reso
+@@ -242,6 +305,7 @@ fn addImageShim(b: *std.Build, module: *std.Build.Module, target: std.Build.Reso
  
      const webp_flags: []const []const u8 = switch (target.result.os.tag) {
          .macos => &.{ "-std=c99", "-fvisibility=hidden", "-DWEBP_EXTERN=extern", "-isysroot", macos_sdk_path.? },
@@ -182,7 +130,7 @@ index c2d5b1e..70a6305 100644
          else => &.{ "-std=c99", "-fvisibility=hidden", "-DWEBP_EXTERN=extern" },
      };
      const webp_dispatch_flags = if (target.result.cpu.arch == .x86_64)
-@@ -325,6 +392,10 @@ fn addImageShim(b: *std.Build, module: *std.Build.Module, target: std.Build.Reso
+@@ -331,6 +395,10 @@ fn addImageShim(b: *std.Build, module: *std.Build.Module, target: std.Build.Reso
  }
  
  fn addMacOSSDKSearchPaths(b: *std.Build, module: *std.Build.Module, sdk_path: []const u8) void {
@@ -193,8 +141,8 @@ index c2d5b1e..70a6305 100644
      const include_path = b.pathJoin(&.{ sdk_path, "usr", "include" });
      const framework_path = b.pathJoin(&.{ sdk_path, "System", "Library", "Frameworks" });
      const lib_path = b.pathJoin(&.{ sdk_path, "usr", "lib" });
-@@ -354,17 +425,47 @@ fn addMacOSSystemLibraries(b: *std.Build, module: *std.Build.Module, sdk_path: [
-     module.linkFramework("AudioToolbox", .{});
+@@ -437,18 +505,45 @@ fn addVideoDependencies(b: *std.Build, module: *std.Build.Module, target: std.Bu
+     }
  }
  
 +// iPhoneOS: CoreAudio/AudioToolbox cover the miniaudio CoreAudio backend (AudioUnit is a macOS
@@ -202,9 +150,6 @@ index c2d5b1e..70a6305 100644
 +// NSPasteboard clipboard shim is AppKit-only, so clipboard operations report "unsupported" on iOS
 +// (see src/clipboard/host.zig). No AppKit/UIKit dependency is introduced.
 +//
-+// No -L for the SDK usr/lib is added here: the build passes the iPhoneOS SDK as the global
-+// `--sysroot`, and Zig resolves libSystem from it. Adding an explicit -L <SDK>/usr/lib gets
-+// prefixed with the sysroot again by Zig's linker driver (observed as a doubled SDK path).
 +fn addIOSSystemLibraries(b: *std.Build, module: *std.Build.Module, sdk_path: []const u8) void {
 +    module.linkFramework("CoreFoundation", .{});
 +    module.linkFramework("CoreAudio", .{});
@@ -236,6 +181,7 @@ index c2d5b1e..70a6305 100644
 -    addImageShim(b, module, target, macos_sdk_path);
 +    addMiniaudioShim(b, module, target, macos_sdk_path, ios_sdk_path);
 +    addImageShim(b, module, target, macos_sdk_path, ios_sdk_path);
+     addVideoDependencies(b, module, target, macos_sdk_path);
  
      switch (target.result.os.tag) {
          .macos => addMacOSSystemLibraries(b, module, macos_sdk_path.?),
@@ -243,7 +189,7 @@ index c2d5b1e..70a6305 100644
          .linux => {
              module.linkSystemLibrary("dl", .{});
              module.linkSystemLibrary("pthread", .{});
-@@ -374,14 +475,60 @@ fn addNativeAudioDependencies(
+@@ -458,15 +553,61 @@ fn addNativeAudioDependencies(
      }
  }
  
@@ -256,13 +202,13 @@ index c2d5b1e..70a6305 100644
 +    ios_sdk_path: ?[]const u8,
 +) void {
      const yoga_dep = b.dependency("yoga", .{});
--    const flags = if (test_allocator)
-+    var flags = if (test_allocator)
-         appendCFlags(b, &YOGA_CXX_FLAGS, &.{"-DOT_YOGA_TEST_ALLOCATOR"})
-     else
-         &YOGA_CXX_FLAGS;
- 
--    module.link_libcpp = true;
+     var flags: []const []const u8 = &YOGA_CXX_FLAGS;
+     if (test_allocator) flags = appendCFlags(b, flags, &.{"-DOT_YOGA_TEST_ALLOCATOR"});
+     // Zig 0.17's macOS math.h includes float.h for INFINITY and NAN alone, and
+     // libc++'s float.h then skips the full include, so Yoga's FLT_MAX is missing.
+-    if (module.resolved_target.?.result.os.tag == .macos) flags = appendCFlags(b, flags, &.{"-DFLT_MAX=__FLT_MAX__"});
++    if (target.result.os.tag.isDarwin()) flags = appendCFlags(b, flags, &.{"-DFLT_MAX=__FLT_MAX__"});
++
 +    if (target.result.os.tag == .ios) {
 +        // Zig 0.16.0 cannot build its bundled libc++ for aarch64-ios (its libc++ sub-build gets no
 +        // libc headers and fails in __mbstate_t.h), and mixing the SDK libc++ headers with Zig's
@@ -303,11 +249,12 @@ index c2d5b1e..70a6305 100644
 +    } else {
 +        module.link_libcpp = true;
 +    }
-+
+ 
+-    module.link_libcpp = true;
      module.addIncludePath(yoga_dep.path(""));
      module.addCSourceFiles(.{
          .root = yoga_dep.path(""),
-@@ -404,11 +551,17 @@ fn ghosttyVtAvailable(target: std.Build.ResolvedTarget) bool {
+@@ -489,11 +630,17 @@ fn ghosttyVtAvailable(target: std.Build.ResolvedTarget) bool {
      };
  }
  
@@ -319,13 +266,13 @@ index c2d5b1e..70a6305 100644
  fn addTranslatedCImports(
      b: *std.Build,
      module: *std.Build.Module,
-     optimize: std.builtin.OptimizeMode,
+     optimize: std.lang.Optimize,
      target: std.Build.ResolvedTarget,
 +    ios_sdk_path: ?[]const u8,
  ) void {
      const miniaudio_translate = b.addTranslateC(.{
          .root_source_file = b.path("src/vendor/miniaudio/miniaudio.h"),
-@@ -426,7 +579,12 @@ fn addTranslatedCImports(
+@@ -511,7 +658,12 @@ fn addTranslatedCImports(
      });
      yoga_translate.addIncludePath(yoga_dep.path(""));
      module.addImport("yoga", yoga_translate.createModule());
@@ -339,9 +286,9 @@ index c2d5b1e..70a6305 100644
  }
  
  fn addContextABIHeader(
-@@ -434,12 +592,14 @@ fn addContextABIHeader(
+@@ -519,12 +671,14 @@ fn addContextABIHeader(
      module: *std.Build.Module,
-     optimize: std.builtin.OptimizeMode,
+     optimize: std.lang.Optimize,
      target: std.Build.ResolvedTarget,
 +    ios_sdk_path: ?[]const u8,
  ) void {
@@ -354,8 +301,8 @@ index c2d5b1e..70a6305 100644
      module.addImport("context_abi_c", header.createModule());
  }
  
-@@ -457,9 +617,10 @@ fn applyDependencies(
-     optimize: std.builtin.OptimizeMode,
+@@ -545,9 +699,10 @@ fn applyDependencies(
+     optimize: std.lang.Optimize,
      target: std.Build.ResolvedTarget,
      build_options: *std.Build.Step.Options,
 +    ios_sdk_path: ?[]const u8,
@@ -366,51 +313,15 @@ index c2d5b1e..70a6305 100644
  
      const ghostty_vt_available = ghosttyVtAvailable(target);
      const ghostty_vt_options = b.addOptions();
-@@ -485,8 +646,17 @@ fn applyDependencies(
-         }
+@@ -622,6 +777,7 @@ pub fn build(b: *std.Build) void {
+         std.process.exit(1);
      }
- 
--    // Add uucode for grapheme break detection and width calculation
--    if (b.lazyDependency("uucode", .{
-+    // Add uucode for grapheme break detection and width calculation. When a pre-generated
-+    // uucode-tables.zig is supplied with -Duucode-tables=..., the native table generator is skipped:
-+    // iOS cross builds pass a global iPhoneOS sysroot, which must not be applied to a host tool.
-+    const UucodeOptions = struct {
-+        target: std.Build.ResolvedTarget,
-+        optimize: std.builtin.OptimizeMode,
-+        fields: []const []const u8,
-+        fields_1: []const []const u8,
-+        tables_path: ?std.Build.LazyPath = null,
-+    };
-+    var uucode_options: UucodeOptions = .{
-         .target = target,
-         .optimize = optimize,
-         .fields = @as([]const []const u8, &.{
-@@ -496,7 +666,9 @@ fn applyDependencies(
-             "is_default_ignorable",
-         }),
-         .fields_1 = @as([]const []const u8, &.{"wcwidth_zero_in_grapheme"}),
--    })) |uucode_dep| {
-+    };
-+    uucode_options.tables_path = uucode_tables_option;
-+    if (b.lazyDependency("uucode", uucode_options)) |uucode_dep| {
-         module.addImport("uucode", uucode_dep.module("uucode"));
-     }
- }
-@@ -545,6 +717,12 @@ pub fn build(b: *std.Build) void {
-     const build_all = b.option(bool, "all", "Build for all supported targets") orelse false;
-     const gpa_safe_stats = b.option(bool, "gpa-safe-stats", "Enable GPA safety checks for trustworthy allocator stats") orelse false;
      const macos_sdk_path = resolveMacOSSDKPath(b);
 +    const ios_sdk_path = resolveIOSSDKPath(b);
-+    uucode_tables_option = b.option(
-+        std.Build.LazyPath,
-+        "uucode-tables",
-+        "Pre-generated uucode tables.zig (skips the host table generator; required for iOS cross builds)",
-+    );
      const build_options = b.addOptions();
      build_options.addOption(bool, "gpa_safe_stats", gpa_safe_stats);
  
-@@ -554,25 +732,25 @@ pub fn build(b: *std.Build) void {
+@@ -631,25 +787,25 @@ pub fn build(b: *std.Build) void {
          .target = module_target,
          .optimize = optimize,
      });
@@ -442,7 +353,7 @@ index c2d5b1e..70a6305 100644
              std.debug.print("Error building native target: {}\n", .{err});
              std.process.exit(1);
          };
-@@ -586,7 +764,7 @@ pub fn build(b: *std.Build) void {
+@@ -663,7 +819,7 @@ pub fn build(b: *std.Build) void {
          .target = native_target,
          .optimize = test_optimize,
      });
@@ -451,7 +362,7 @@ index c2d5b1e..70a6305 100644
      addTestFixtures(b, test_mod);
      const test_artifact = b.addTest(.{
          .root_module = test_mod,
-@@ -598,8 +776,8 @@ pub fn build(b: *std.Build) void {
+@@ -675,8 +831,8 @@ pub fn build(b: *std.Build) void {
          printMissingMacOSSDK("native macOS tests");
          std.process.exit(1);
      }
@@ -462,16 +373,16 @@ index c2d5b1e..70a6305 100644
  
      const run_test = b.addRunArtifact(test_artifact);
      test_step.dependOn(&run_test.step);
-@@ -614,7 +792,7 @@ pub fn build(b: *std.Build) void {
-         .optimize = .Debug,
+@@ -704,7 +860,7 @@ pub fn build(b: *std.Build) void {
+         .optimize = .debug,
          .fuzz = true,
      });
--    applyDependencies(b, cov_mod, .Debug, native_target, build_options);
-+    applyDependencies(b, cov_mod, .Debug, native_target, build_options, ios_sdk_path);
+-    applyDependencies(b, cov_mod, .debug, native_target, build_options);
++    applyDependencies(b, cov_mod, .debug, native_target, build_options, ios_sdk_path);
      addTestFixtures(b, cov_mod);
      const cov_artifact = b.addTest(.{
          .name = "test-cov",
-@@ -623,8 +801,8 @@ pub fn build(b: *std.Build) void {
+@@ -713,8 +869,8 @@ pub fn build(b: *std.Build) void {
          .test_runner = .{ .path = b.path("src/cov_runner.zig"), .mode = .simple },
          .use_llvm = true,
      });
@@ -482,21 +393,21 @@ index c2d5b1e..70a6305 100644
      const install_cov = b.addInstallArtifact(cov_artifact, .{});
      cov_step.dependOn(&install_cov.step);
  
-@@ -641,7 +819,7 @@ pub fn build(b: *std.Build) void {
+@@ -731,7 +887,7 @@ pub fn build(b: *std.Build) void {
          })
      else
          native_target;
--    for (createLibraries(b, abi_target, .Debug, build_options, macos_sdk_path)) |lib| {
-+    for (createLibraries(b, abi_target, .Debug, build_options, macos_sdk_path, ios_sdk_path)) |lib| {
+-    for (createLibraries(b, abi_target, .debug, build_options, macos_sdk_path)) |lib| {
++    for (createLibraries(b, abi_target, .debug, build_options, macos_sdk_path, ios_sdk_path)) |lib| {
          const fixture_module = b.createModule(.{
              .target = abi_target,
-             .optimize = .Debug,
-@@ -668,15 +846,15 @@ pub fn build(b: *std.Build) void {
+             .optimize = .debug,
+@@ -758,15 +914,15 @@ pub fn build(b: *std.Build) void {
          .target = native_target,
-         .optimize = .Debug,
+         .optimize = .debug,
      });
--    applyDependencies(b, lifetime_mod, .Debug, native_target, lifetime_options);
-+    applyDependencies(b, lifetime_mod, .Debug, native_target, lifetime_options, ios_sdk_path);
+-    applyDependencies(b, lifetime_mod, .debug, native_target, lifetime_options);
++    applyDependencies(b, lifetime_mod, .debug, native_target, lifetime_options, ios_sdk_path);
      addTestFixtures(b, lifetime_mod);
      const lifetime_artifact = b.addTest(.{
          .root_module = lifetime_mod,
@@ -510,7 +421,7 @@ index c2d5b1e..70a6305 100644
      const run_lifetime = b.addRunArtifact(lifetime_artifact);
      lifetime_step.dependOn(&run_lifetime.step);
  
-@@ -687,15 +865,15 @@ pub fn build(b: *std.Build) void {
+@@ -777,15 +933,15 @@ pub fn build(b: *std.Build) void {
          .target = native_target,
          .optimize = bench_optimize,
      });
@@ -521,7 +432,7 @@ index c2d5b1e..70a6305 100644
          .root_module = bench_mod,
      });
      bench_mod.link_libc = true;
-     // The scene bench drives a whole Context, which owns audio resources; this adds the image shim too.
+     // The scene bench drives a whole Context, which owns audio resources; this adds the image and video shims too.
 -    addNativeAudioDependencies(b, bench_mod, native_target, macos_sdk_path);
 -    addYogaDependencies(b, bench_mod, false);
 +    addNativeAudioDependencies(b, bench_mod, native_target, macos_sdk_path, ios_sdk_path);
@@ -529,7 +440,7 @@ index c2d5b1e..70a6305 100644
      if (native_target.result.os.tag == .macos) addMacOSSDKSearchPaths(b, bench_mod, macos_sdk_path.?);
      // The benches in bench-isolated.zig compile as their own unit, so other benches cannot change their code.
      const bench_isolated_mod = b.createModule(.{
-@@ -704,7 +882,7 @@ pub fn build(b: *std.Build) void {
+@@ -794,7 +950,7 @@ pub fn build(b: *std.Build) void {
          .optimize = bench_optimize,
          .link_libc = true,
      });
@@ -537,8 +448,8 @@ index c2d5b1e..70a6305 100644
 +    applyDependencies(b, bench_isolated_mod, bench_optimize, native_target, build_options, ios_sdk_path);
      bench_mod.addObject(b.addObject(.{ .name = "opentui-bench-isolated", .root_module = bench_isolated_mod }));
      const run_bench = b.addRunArtifact(bench_exe);
-     if (b.args) |args| {
-@@ -719,7 +897,7 @@ pub fn build(b: *std.Build) void {
+     run_bench.addPassthruArgs();
+@@ -807,7 +963,7 @@ pub fn build(b: *std.Build) void {
          .target = bench_ffi_target,
          .optimize = bench_optimize,
      });
@@ -547,7 +458,7 @@ index c2d5b1e..70a6305 100644
      const bench_ffi_lib = b.addLibrary(.{
          .name = "native_span_feed_bench",
          .root_module = bench_ffi_mod,
-@@ -729,8 +907,8 @@ pub fn build(b: *std.Build) void {
+@@ -817,8 +973,8 @@ pub fn build(b: *std.Build) void {
          printMissingMacOSSDK("native macOS benchmark FFI library");
          std.process.exit(1);
      }
@@ -558,24 +469,24 @@ index c2d5b1e..70a6305 100644
      const install_bench_ffi = b.addInstallArtifact(bench_ffi_lib, .{});
      bench_ffi_step.dependOn(&install_bench_ffi.step);
      bench_step.dependOn(bench_ffi_step);
-@@ -742,7 +920,7 @@ pub fn build(b: *std.Build) void {
+@@ -830,7 +986,7 @@ pub fn build(b: *std.Build) void {
          .target = native_target,
-         .optimize = .Debug,
+         .optimize = .debug,
      });
--    applyDependencies(b, debug_mod, .Debug, native_target, build_options);
-+    applyDependencies(b, debug_mod, .Debug, native_target, build_options, ios_sdk_path);
+-    applyDependencies(b, debug_mod, .debug, native_target, build_options);
++    applyDependencies(b, debug_mod, .debug, native_target, build_options, ios_sdk_path);
      const debug_exe = b.addExecutable(.{
          .name = "opentui-debug",
          .root_module = debug_mod,
-@@ -757,6 +935,7 @@ fn buildAllTargets(
-     optimize: std.builtin.OptimizeMode,
+@@ -845,6 +1001,7 @@ fn buildAllTargets(
+     optimize: std.lang.Optimize,
      build_options: *std.Build.Step.Options,
      macos_sdk_path: ?[]const u8,
 +    ios_sdk_path: ?[]const u8,
  ) !void {
      for (SUPPORTED_TARGETS) |supported_target| {
          try buildTarget(
-@@ -767,6 +946,7 @@ fn buildAllTargets(
+@@ -855,6 +1012,7 @@ fn buildAllTargets(
              optimize,
              build_options,
              macos_sdk_path,
@@ -583,15 +494,15 @@ index c2d5b1e..70a6305 100644
          );
      }
  }
-@@ -776,6 +956,7 @@ fn buildNativeTarget(
-     optimize: std.builtin.OptimizeMode,
+@@ -864,6 +1022,7 @@ fn buildNativeTarget(
+     optimize: std.lang.Optimize,
      build_options: *std.Build.Step.Options,
      macos_sdk_path: ?[]const u8,
 +    ios_sdk_path: ?[]const u8,
  ) !void {
      // Find the matching supported target for the native platform
-     const native_arch = @tagName(builtin.cpu.arch);
-@@ -794,6 +975,7 @@ fn buildNativeTarget(
+     const native_arch = @tagName(builtin.target.cpu.arch);
+@@ -882,6 +1041,7 @@ fn buildNativeTarget(
                  optimize,
                  build_options,
                  macos_sdk_path,
@@ -599,15 +510,15 @@ index c2d5b1e..70a6305 100644
              );
              return;
          }
-@@ -809,6 +991,7 @@ fn buildSingleTarget(
-     optimize: std.builtin.OptimizeMode,
+@@ -897,6 +1057,7 @@ fn buildSingleTarget(
+     optimize: std.lang.Optimize,
      build_options: *std.Build.Step.Options,
      macos_sdk_path: ?[]const u8,
 +    ios_sdk_path: ?[]const u8,
  ) !void {
      // Check if it matches a known target, use its output_name
      for (SUPPORTED_TARGETS) |supported_target| {
-@@ -821,13 +1004,14 @@ fn buildSingleTarget(
+@@ -909,13 +1070,14 @@ fn buildSingleTarget(
                  optimize,
                  build_options,
                  macos_sdk_path,
@@ -623,15 +534,15 @@ index c2d5b1e..70a6305 100644
  }
  
  fn buildTarget(
-@@ -838,6 +1022,7 @@ fn buildTarget(
-     optimize: std.builtin.OptimizeMode,
+@@ -926,6 +1088,7 @@ fn buildTarget(
+     optimize: std.lang.Optimize,
      build_options: *std.Build.Step.Options,
      macos_sdk_path: ?[]const u8,
 +    ios_sdk_path: ?[]const u8,
  ) !void {
      const target_query = try std.Target.Query.parse(.{ .arch_os_abi = zig_target });
      const target = b.resolveTargetQuery(target_query);
-@@ -846,11 +1031,15 @@ fn buildTarget(
+@@ -934,11 +1097,15 @@ fn buildTarget(
          printMissingMacOSSDK(description);
          return error.MissingMacOSSDK;
      }
@@ -645,18 +556,18 @@ index c2d5b1e..70a6305 100644
      const build_step = b.step(build_step_name, try std.fmt.allocPrint(b.allocator, "Build for {s}", .{description}));
 -    for (createLibraries(b, target, optimize, build_options, macos_sdk_path)) |lib| {
 +    for (createLibraries(b, target, optimize, build_options, macos_sdk_path, ios_sdk_path)) |lib| {
-         const install_dir = b.addInstallArtifact(lib, .{
-             .dest_dir = .{ .override = .{ .custom = install_path } },
-             .h_dir = .{ .override = .{ .custom = install_path } },
-@@ -874,6 +1063,7 @@ fn createLibraries(
-     optimize: std.builtin.OptimizeMode,
+         const windows = target.result.os.tag == .windows;
+         if (lib.isStaticLibrary() and (windows or target.result.os.tag == .linux)) {
+             // Linux has no system libc++ to count on, so the archive carries Zig's. MSVC has none of MinGW's
+@@ -995,6 +1162,7 @@ fn createLibraries(
+     optimize: std.lang.Optimize,
      build_options: *std.Build.Step.Options,
      macos_sdk_path: ?[]const u8,
 +    ios_sdk_path: ?[]const u8,
  ) [2]*std.Build.Step.Compile {
      const module = b.createModule(.{
          .root_source_file = b.path(ROOT_SOURCE_FILE),
-@@ -884,9 +1074,9 @@ fn createLibraries(
+@@ -1005,9 +1173,9 @@ fn createLibraries(
          .strip = false,
          .pic = true,
      });
@@ -670,10 +581,10 @@ index c2d5b1e..70a6305 100644
          .name = LIB_NAME,
          .root_module = module,
 diff --git a/packages/native/src/clipboard/host.zig b/packages/native/src/clipboard/host.zig
-index f3a4e0e..f882089 100644
+index fe0f7a0..d7eabfc 100644
 --- a/packages/native/src/clipboard/host.zig
 +++ b/packages/native/src/clipboard/host.zig
-@@ -136,6 +136,10 @@ fn tryJoinThread(thread: std.Thread) bool {
+@@ -137,6 +137,10 @@ fn tryJoinThread(thread: std.Thread) bool {
              thread.join();
              break :blk true;
          },
