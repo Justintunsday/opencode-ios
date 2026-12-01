@@ -5,12 +5,12 @@
   "node_package_sha256": "8e9979639645fb57262653c84dd705a0fab12acf3e8e4e8b9cb5f7ef793f63b9",
   "node_package_version": "26.13.0-2",
   "node_sha256": "84613100b3d31a747a55d1132906bfef9417b15a1e33a4088ff1da5956e61ef9",
-  "cli_run": "41641758047",
+  "cli_run": "46650770774",
   "cli_artifact": "opencode-cli-node26-ios",
-  "cli_sha256": "8067e4262d3d87f3cc09f55045641995867247fa3e837ed8711e3b77a7ad8305",
-  "renderer_run": "41582979506",
-  "renderer_sha256": "4792df5d32e846339e8f9f29865a4e4596a0f34465424ec4c15f9e1152581868",
-  "opencode_version": "2.2.5-6",
-  "experimental_label": "v2.2.5-ios.5-node26test.8",
-  "source_date_epoch": 1793717000
+  "cli_sha256": "da1c90f3b87ae21a207b809a5008238206211e1a2a114dba6a6e314259015282",
+  "renderer_run": "46650770774",
+  "renderer_sha256": "a6ff312b5666089acda2535b5665a0dcdb1507aa3653397afe6c8874f469f083",
+  "opencode_version": "2.4.3-1",
+  "experimental_label": "v2.4.3-ios.1-node26",
+  "source_date_epoch": 1796129641
 }
