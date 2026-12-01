@@ -1,10 +1,10 @@
 # Build the OpenTUI 0.9.9 native renderer for iPhoneOS arm64.
 # Select the iPhoneOS SDK and system frameworks for the renderer and C translation.
 # Use the system C++ runtime, disable the AppKit clipboard, and compile audio as Objective-C.
-# Keep the upstream static and shared outputs for the signed clang/ld64 packaging step.
+# Build the static library for the signed clang/ld64 packaging step.
 #
 diff --git a/packages/native/build.zig b/packages/native/build.zig
-index 0897ad6..9e69217 100644
+index 0897ad6..77bb8a4 100644
 --- a/packages/native/build.zig
 +++ b/packages/native/build.zig
 @@ -20,6 +20,7 @@ const SUPPORTED_TARGETS = [_]SupportedTarget{
@@ -542,7 +542,7 @@ index 0897ad6..9e69217 100644
  ) !void {
      const target_query = try std.Target.Query.parse(.{ .arch_os_abi = zig_target });
      const target = b.resolveTargetQuery(target_query);
-@@ -934,11 +1097,15 @@ fn buildTarget(
+@@ -934,11 +1097,17 @@ fn buildTarget(
          printMissingMacOSSDK(description);
          return error.MissingMacOSSDK;
      }
@@ -556,10 +556,12 @@ index 0897ad6..9e69217 100644
      const build_step = b.step(build_step_name, try std.fmt.allocPrint(b.allocator, "Build for {s}", .{description}));
 -    for (createLibraries(b, target, optimize, build_options, macos_sdk_path)) |lib| {
 +    for (createLibraries(b, target, optimize, build_options, macos_sdk_path, ios_sdk_path)) |lib| {
++        // The port links and signs the iPhoneOS dylib with Xcode from this archive.
++        if (target.result.os.tag == .ios and lib.linkage == .dynamic) continue;
          const windows = target.result.os.tag == .windows;
          if (lib.isStaticLibrary() and (windows or target.result.os.tag == .linux)) {
              // Linux has no system libc++ to count on, so the archive carries Zig's. MSVC has none of MinGW's
-@@ -995,6 +1162,7 @@ fn createLibraries(
+@@ -995,6 +1164,7 @@ fn createLibraries(
      optimize: std.lang.Optimize,
      build_options: *std.Build.Step.Options,
      macos_sdk_path: ?[]const u8,
@@ -567,7 +569,7 @@ index 0897ad6..9e69217 100644
  ) [2]*std.Build.Step.Compile {
      const module = b.createModule(.{
          .root_source_file = b.path(ROOT_SOURCE_FILE),
-@@ -1005,9 +1173,9 @@ fn createLibraries(
+@@ -1005,9 +1175,9 @@ fn createLibraries(
          .strip = false,
          .pic = true,
      });

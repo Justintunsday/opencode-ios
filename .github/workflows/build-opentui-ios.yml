@@ -3,15 +3,8 @@ name: Build OpenTUI iOS native renderer
 # Cross-compiles the pinned OpenTUI native core for iPhoneOS arm64.
 # Apple clang links the signed library used by the Node 26 CLI's node:ffi binding.
 #
-# Artifact contract: `opentui-ios-renderer` = libopentui.dylib (final renderer, linked by Xcode
-# clang/ld64 from the Zig static library + codesign ad-hoc), libopentui-ziglinked.dylib (the
-# Zig-self-linked dylib, kept for the record/diagnostics: it is mapped non-executable by dyld on
-# the device), opentui-ios-manifest.txt, clang-link.txt, nm-exported*.txt, codesign*.txt,
-# file.txt, otool-L.txt, vtool.txt, SHA256SUMS.
-# Device finding driving this: BOTH codesign(ad-hoc) AND Mach-O flag normalization of the
-# Zig-self-linked dylib still left __TEXT mapped r--/rw- (SIGBUS in ffi_call_SYSV), while a
-# clang/ld64-linked dylib with the identical signature executes. The final dylib is therefore
-# linked with xcrun clang++ -dynamiclib from the Zig static archive (ld64-shaped Mach-O).
+# The artifact contains the signed dylib, checksums and reports from the Xcode link.
+# Earlier Zig-linked dylibs could not execute on the verified iOS 16.1.1 device.
 
 on:
   workflow_dispatch:
@@ -76,8 +69,6 @@ jobs:
           cat dist/opentui-ios-renderer/codesign.txt
           echo '--- codesign verify (clang-linked primary) ---'
           cat dist/opentui-ios-renderer/codesign-verify.txt
-          echo '--- codesign (zig-linked record) ---'
-          cat dist/opentui-ios-renderer/codesign-ziglinked.txt
           echo '--- exported symbols (head) ---'
           sed -n '1,20p' dist/opentui-ios-renderer/nm-exported.txt
 

@@ -165,8 +165,7 @@ cmd_fetch() {
 # --- build -------------------------------------------------------------------
 find_static_lib() {
   local candidate base
-  # build.zig installs both libraries to <package>/lib/<output_name>; the static archive is the
-  # input for the clang/ld64 final link (the Zig-linked dylib is mapped non-executable on device).
+  # The iPhoneOS target installs a static archive for the Xcode link step.
   for base in "$SRC/packages/native/lib" "$SRC/packages/native/zig-out" "$SRC/packages/native"; do
     [ -d "$base" ] || continue
     candidate="$(find "$base" -name 'libopentui.a' -type f 2>/dev/null | head -n 1 || true)"
@@ -244,23 +243,6 @@ cmd_build() {
 }
 
 # --- package / validate ------------------------------------------------------
-find_dylib() {
-  local candidate base
-  # The build installs libraries to <package>/lib/<output_name> (install_path is "../lib/..." in
-  # build.zig), older/other targets may end up under zig-out; search both, then the package root.
-  for base in "$SRC/packages/native/lib" "$SRC/packages/native/zig-out" "$SRC/packages/native"; do
-    [ -d "$base" ] || continue
-    candidate="$(find "$base" -name "$DYLIB_NAME" -type f 2>/dev/null | head -n 1 || true)"
-    if [ -n "$candidate" ]; then
-      echo "$candidate"
-      return 0
-    fi
-  done
-  log "native package tree (for diagnosis):"
-  find "$SRC/packages/native" -maxdepth 4 \( -name '*.dylib' -o -name 'zig-out' -o -name 'lib' \) -type f 2>/dev/null | sed -n '1,40p' >&2 || true
-  die "built $DYLIB_NAME not found under $SRC/packages/native"
-}
-
 validate_macho() {
   local lib="$1"
   python3 - "$lib" "$MAX_MINOS" <<'PY'
@@ -353,40 +335,22 @@ cmd_validate() {
 
 cmd_package() {
   require_macos
-  local src_zig src_static compiler_rt ziglinked
-  src_zig="$(find_dylib)"
+  local src_static compiler_rt
   src_static="$(find_static_lib)"
   mkdir -p "$DIST"
-  rm -f "$DIST/$DYLIB_NAME" "$DIST/libopentui-ziglinked.dylib" "$DIST"/codesign*.txt \
-    "$DIST"/nm-exported*.txt "$DIST/clang-link.txt" "$DIST/compiler-rt.txt"
-
-  # Device finding: the Zig-linked Mach-O is mapped non-executable by dyld on iOS 16.1.1 even
-  # when codesign(ad-hoc) signed (SIGBUS, __TEXT r--/rw-, both original and normalized header
-  # flags), while a clang/ld64-linked dylib with the identical signature executes. The final
-  # renderer dylib is therefore linked by Xcode clang from the Zig static archive; the Zig-linked
-  # dylib is kept in the artifact for the record/diagnostics.
-  ziglinked="$DIST/libopentui-ziglinked.dylib"
-  cp -f "$src_zig" "$ziglinked"
-  chmod 0644 "$ziglinked"
-  log "staged Zig-linked dylib (record/diagnostic): $src_zig -> $ziglinked"
 
   compiler_rt="$(ensure_compiler_rt)"
   log "Zig static library: $src_static ($(wc -c <"$src_static" | tr -d ' ') bytes)"
   log "Zig compiler-rt: $compiler_rt"
 
-  # Export the exact same dynamic symbol set as the Zig-linked dylib (the node:ffi ABI: the
-  # Zig-linked build exported these names and node:ffi resolves them with dlsym). ld64 by default
-  # exports all globals, but the C shim objects are compiled with -fvisibility=hidden, so pin the
-  # ABI explicitly with -exported_symbols_list instead of relying on default visibility.
+  # Build the public export list from the archive's defined external symbols. Ignore hidden C
+  # helpers and C++ implementation symbols while keeping the Zig renderer's C ABI.
   local exported_symbols="$DIST/exported-symbols.txt"
-  # The Zig-linked dylib's dynamic symbol table also lists two linker/compiler-generated
-  # symbols (__dso_handle, __mh_dylib_header) that are never dlsym'ed by node:ffi and
-  # that ld64 does not export from a -exported_symbols_list link; drop them from the
-  # required-export list (otherwise the audit false-fails: primary=1847 vs ziglinked=1849).
-  xcrun nm -gU "$src_zig" 2>/dev/null | awk '{print $NF}' | grep '^_' |
-    grep -v -E '^(___dso_handle|__mh_dylib_header)$' | sort -u >"$exported_symbols" || true
-  [ -s "$exported_symbols" ] || die "could not extract exported symbols from the Zig-linked dylib"
-  log "exported ABI symbols from Zig dylib: $(wc -l <"$exported_symbols" | tr -d ' ')"
+  xcrun nm -m "$src_static" | awk '
+    / external / && !/private external|\(undefined\)/ && $NF ~ /^_[a-zA-Z]/ { print $NF }
+  ' | LC_ALL=C sort -u >"$exported_symbols"
+  [ -s "$exported_symbols" ] || die "could not extract exported symbols from the static archive"
+  log "renderer ABI symbols: $(wc -l <"$exported_symbols" | tr -d ' ')"
 
   {
     echo "=== renderer link: Xcode clang/ld64 from the Zig static library ==="
@@ -395,8 +359,6 @@ cmd_package() {
     echo "zig_static_lib_sha256=$(sha256_file "$src_static")"
     echo "zig_compiler_rt=$compiler_rt"
     echo "zig_compiler_rt_sha256=$(sha256_file "$compiler_rt")"
-    echo "zig_linked_dylib=$src_zig"
-    echo "zig_linked_dylib_sha256=$(sha256_file "$src_zig")"
     xcrun --find clang++
     xcrun clang++ --version | head -n 2
   } >"$DIST/clang-link.txt"
@@ -426,17 +388,11 @@ cmd_package() {
       die "compiler-rt libc builtin recursion audit failed"
     }
 
-  # Export audit: node:ffi resolves renderer entry points with dlsym on the dlopen'ed dylib, so
-  # the symbols must be in the dynamic symbol table (the static archive objects must not hide
-  # them). imageRetainIccCache is the symbol from the device crash stack / probe.
-  xcrun nm -gU "$DIST/$DYLIB_NAME" >"$DIST/nm-exported.txt" 2>&1 || true
-  xcrun nm -gU "$ziglinked" >"$DIST/nm-exported-ziglinked.txt" 2>&1 || true
-  log "exported symbol count: primary=$(wc -l <"$DIST/nm-exported.txt" | tr -d ' ') ziglinked=$(wc -l <"$DIST/nm-exported-ziglinked.txt" | tr -d ' ')"
-  # The clang-linked dylib must export the Zig dylib's ABI so node:ffi dlsym keeps working.
+  # Audit that the signed library exposes every required renderer symbol.
+  xcrun nm -gU "$DIST/$DYLIB_NAME" >"$DIST/nm-exported.txt"
   local abi_missing
-  abi_missing="$(comm -23 <(sort -u "$exported_symbols") <(xcrun nm -gU "$DIST/$DYLIB_NAME" 2>/dev/null | awk '{print $NF}' | grep '^_' | sort -u) || true)"
-  [ -z "$abi_missing" ] ||
-    die "clang-linked dylib is missing exported ABI symbols: $(printf '%s ' $abi_missing | cut -c1-400)"
+  abi_missing="$(LC_ALL=C comm -23 "$exported_symbols" <(awk '{print $NF}' "$DIST/nm-exported.txt" | grep '^_' | LC_ALL=C sort -u))"
+  [ -z "$abi_missing" ] || die "clang-linked dylib is missing exported ABI symbols: $abi_missing"
   grep -q 'imageRetainIccCache' "$DIST/nm-exported.txt" ||
     die "imageRetainIccCache is not exported by the clang-linked dylib (node:ffi dlsym would fail)"
 
@@ -447,21 +403,11 @@ cmd_package() {
     die "codesign verification failed after signing (see $DIST/codesign-verify.txt)"
   xcrun codesign -dvv "$DIST/$DYLIB_NAME" >"$DIST/codesign.txt" 2>&1 || true
 
-  # The Zig-linked record copy is signed the same way (it is known non-executable on device, but
-  # keeping it signed lets the device reproduce/diagnose the difference safely).
-  xcrun codesign --force --sign - --timestamp=none "$ziglinked" ||
-    die "codesign ad-hoc signing failed for the Zig-linked record copy"
-  xcrun codesign --verify --verbose=2 "$ziglinked" >"$DIST/codesign-verify-ziglinked.txt" 2>&1 ||
-    die "codesign verification failed for the Zig-linked record copy"
-  xcrun codesign -dvv "$ziglinked" >"$DIST/codesign-ziglinked.txt" 2>&1 || true
-
   cmd_validate "$DIST/$DYLIB_NAME"
 
-  local sha size sha_ziglinked size_ziglinked sha_static size_static sha_rt sdk_version zig_version clang_version
+  local sha size sha_static size_static sha_rt sdk_version zig_version clang_version
   sha="$(sha256_file "$DIST/$DYLIB_NAME")"
   size="$(wc -c <"$DIST/$DYLIB_NAME" | tr -d ' ')"
-  sha_ziglinked="$(sha256_file "$ziglinked")"
-  size_ziglinked="$(wc -c <"$ziglinked" | tr -d ' ')"
   sha_static="$(sha256_file "$src_static")"
   size_static="$(wc -c <"$src_static" | tr -d ' ')"
   sha_rt="$(sha256_file "$compiler_rt")"
@@ -481,9 +427,6 @@ cmd_package() {
     echo "zig_static_lib_sha256=$sha_static"
     echo "zig_compiler_rt_sha256=$sha_rt"
     echo "zig_compiler_rt_flags=-fno-builtin -fno-stack-check -fno-stack-protector"
-    echo "zig_linked_dylib=libopentui-ziglinked.dylib"
-    echo "zig_linked_dylib_size=$size_ziglinked"
-    echo "zig_linked_dylib_sha256=$sha_ziglinked"
     echo "device_finding=Zig-self-linked dylib is mapped non-executable by dyld on iOS 16.1.1 (SIGBUS, __TEXT r--/rw-); clang/ld64-linked dylib is the shipping path"
     echo "clang_version=$clang_version"
     echo "target=$TARGET"
@@ -512,20 +455,19 @@ cmd_package() {
       echo "  - $(basename "$patch") sha256=$(sha256_file "$patch")"
     done
     echo ""
-    echo "STATUS: renderer built with clang/ld64 + codesign(ad-hoc); device node:ffi load is"
-    echo "Lead-verified. The CLI Node 26 bundle ships this dylib as"
+    echo "STATUS: renderer built with clang/ld64 and ad-hoc signing. Device load requires verification."
+    echo "The CLI Node 26 bundle ships this dylib as"
     echo "@opentui/core-ios-arm64/libopentui.dylib and loads it through node:ffi."
   } >"$DIST/opentui-ios-manifest.txt"
 
   {
     echo "=== file ==="; file "$DIST/$DYLIB_NAME"
     echo "=== otool -hv (clang-linked) ==="; xcrun otool -hv "$DIST/$DYLIB_NAME"
-    echo "=== otool -hv (zig-linked record) ==="; xcrun otool -hv "$ziglinked"
   } >"$DIST/file.txt" 2>&1 || true
 
-  (cd "$DIST" && shasum -a 256 "$DYLIB_NAME" libopentui-ziglinked.dylib opentui-ios-manifest.txt \
-    clang-link.txt exported-symbols.txt nm-exported.txt nm-exported-ziglinked.txt \
-    codesign.txt codesign-verify.txt codesign-ziglinked.txt codesign-verify-ziglinked.txt \
+  (cd "$DIST" && shasum -a 256 "$DYLIB_NAME" opentui-ios-manifest.txt \
+    clang-link.txt exported-symbols.txt nm-exported.txt \
+    codesign.txt codesign-verify.txt \
     otool-L.txt vtool.txt file.txt > SHA256SUMS)
 
   log "artifact: $DIST ($size bytes clang-linked dylib)"
