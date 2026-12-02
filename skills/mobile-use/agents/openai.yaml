@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mobile-use"
+  short_description: "View and control a paired iPhone through iOSRemoteBridge"
+  default_prompt: "Use $mobile-use to inspect the paired iPhone's screen and follow my instructions."

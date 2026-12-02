@@ -10,7 +10,7 @@
   "cli_sha256": "da1c90f3b87ae21a207b809a5008238206211e1a2a114dba6a6e314259015282",
   "renderer_run": "46650770774",
   "renderer_sha256": "a6ff312b5666089acda2535b5665a0dcdb1507aa3653397afe6c8874f469f083",
-  "opencode_version": "2.4.3-1",
-  "experimental_label": "v2.4.3-ios.1-node26",
+  "opencode_version": "2.4.3-2",
+  "experimental_label": "v2.4.3-ios.2-node26",
   "source_date_epoch": 1796129641
 }

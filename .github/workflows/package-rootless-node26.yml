@@ -71,8 +71,13 @@ jobs:
           assert (skill / 'SKILL.md').read_text().startswith('---\nname: opencode-ios\n')
           assert (skill / 'references/bridges.md').is_file()
           assert (skill / 'agents/openai.yaml').is_file()
+          mobile = root / 'var/jb/usr/lib/opencode/skills/mobile-use'
+          assert (mobile / 'SKILL.md').read_text().startswith('---\nname: mobile-use\n')
+          assert (mobile / 'references/backend.md').is_file()
+          assert (mobile / 'agents/openai.yaml').is_file()
           report = json.load(open('package-report.json'))
           assert report['runtime_embedded'] is False
+          assert report['bundled_skills'] == ['opencode-ios', 'mobile-use']
           import os
           assert report['depends'] == f"node26 (= {os.environ['NODE_PACKAGE_VERSION']})"
           assert all(c['status'] == 'PASS' for c in report['static_checks'])
