@@ -1,0 +1,73 @@
+name: Publish OpenCode iOS 13.0 rootful pre-release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v2.6.7-ios.3-rootful-ios13
+      NODE_RELEASE_BASE: https://github.com/Justintunsday/nodejs26-ios/releases/download/v26.13.0-ios.3-rootful-ios13
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download verified inputs
+        run: |
+          set -euo pipefail
+          mkdir -p work/node work/renderer work/cli
+          curl -fsSL "$NODE_RELEASE_BASE/node" -o work/node/node
+          curl -fsSL "$NODE_RELEASE_BASE/entitlements.plist" -o work/node/entitlements.plist
+          curl -fsSL "$NODE_RELEASE_BASE/libios-posix-compat.dylib" -o work/node/libios-posix-compat.dylib
+          chmod 0755 work/node/node work/node/libios-posix-compat.dylib
+          gh run download 52140520469 -R "$GITHUB_REPOSITORY" -n opentui-ios-renderer -D work/renderer
+          gh run download 52103732239 -R "$GITHUB_REPOSITORY" -n opencode-cli-node26-ios -D work/cli
+          echo "fcc8134d4fcaa55ba64980a2e7e9dba67b5935f61eb43a1df03a364cad0f74cd  work/node/node" | sha256sum -c -
+          echo "1020939812d29094e0cae3bf4be976d218329ca23dee499190ee78810732ae98  work/node/libios-posix-compat.dylib" | sha256sum -c -
+          echo "41f5c2822b0b3703b183f1c9ecca658dd7555546a97ea6985fc17590f0ed92ea  work/renderer/libopentui.dylib" | sha256sum -c -
+      - name: Package rootful iOS 13.0 debs and zip
+        run: |
+          set -euo pipefail
+          python3 scripts/package-rootful-node26.py \
+            --node work/node/node \
+            --compat work/node/libios-posix-compat.dylib \
+            --renderer work/renderer/libopentui.dylib \
+            --cli work/cli \
+            --entitlements work/node/entitlements.plist \
+            --output dist/rootful-ios13
+          python3 - <<'PY'
+          import pathlib, zipfile, hashlib
+          out = pathlib.Path("dist/rootful-ios13")
+          files = [
+              "node26_26.13.0-3+ios13_iphoneos-arm.deb",
+              "opencode_2.6.7-3+ios13_iphoneos-arm.deb",
+              "SHA256SUMS",
+              "package-report.json",
+          ]
+          zpath = out / "OpenCode-2.6.7-3-ios13-Rootful.zip"
+          with zipfile.ZipFile(zpath, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+              for name in files:
+                  zf.write(out / name, arcname=name)
+          zsha = hashlib.sha256(zpath.read_bytes()).hexdigest()
+          sums = (out / "SHA256SUMS").read_text(encoding="utf-8")
+          (out / "SHA256SUMS-2.6.7-3-ios13-rootful.txt").write_text(f"{zsha}  {zpath.name}\n{sums}", encoding="utf-8", newline="\n")
+          PY
+          (cd dist/rootful-ios13 && sha256sum -c SHA256SUMS && sha256sum -c SHA256SUMS-2.6.7-3-ios13-rootful.txt && ls -lh)
+          dpkg-deb --info dist/rootful-ios13/node26_26.13.0-3+ios13_iphoneos-arm.deb
+          dpkg-deb --info dist/rootful-ios13/opencode_2.6.7-3+ios13_iphoneos-arm.deb
+      - name: Upload assets to pre-release
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber \
+            dist/rootful-ios13/OpenCode-2.6.7-3-ios13-Rootful.zip \
+            dist/rootful-ios13/node26_26.13.0-3+ios13_iphoneos-arm.deb \
+            dist/rootful-ios13/opencode_2.6.7-3+ios13_iphoneos-arm.deb \
+            dist/rootful-ios13/SHA256SUMS \
+            dist/rootful-ios13/SHA256SUMS-2.6.7-3-ios13-rootful.txt \
+            dist/rootful-ios13/package-report.json
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json url,tagName,isPrerelease,assets

@@ -19,20 +19,46 @@ DOC_NODE = "usr/share/doc/node26"
 RENDERER = "assets/@opentui/core-ios-arm64/libopentui.dylib"
 
 
-def check_dylib_deps(path: Path, otool: Path | None):
-    if not otool or not otool.is_file():
-        return []
-    own_out = subprocess.check_output([str(otool), "-D", str(path)], text=True).splitlines()
-    own_id = own_out[1].strip() if len(own_out) >= 2 else ""
-    out = subprocess.check_output([str(otool), "-L", str(path)], text=True)
+def macho_load_dylibs(path: Path):
+    import struct
+    data = path.read_bytes()
+    magic, cputype, cpusubtype, filetype, ncmds, sizeofcmds, flags, reserved = struct.unpack_from("<8I", data, 0)
+    if magic != 0xFEEDFACF:
+        raise ValueError(f"Not a 64-bit Mach-O file: {path}")
     deps = []
-    for line in out.splitlines()[1:]:
-        line = line.strip()
-        if not line:
-            continue
-        dep = line.split(" (", 1)[0]
-        if own_id and dep == own_id:
-            continue
+    pos = 32
+    end = pos + sizeofcmds
+    LC_LOAD_DYLIB = 0xC
+    LC_LOAD_WEAK_DYLIB = 0x80000018
+    LC_REEXPORT_DYLIB = 0x8000001F
+    while pos < end:
+        cmd, cmdsize = struct.unpack_from("<2I", data, pos)
+        if cmd in (LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB):
+            name_off = struct.unpack_from("<I", data, pos + 8)[0]
+            raw = data[pos + name_off:pos + cmdsize].split(b"\x00", 1)[0]
+            deps.append(raw.decode("utf-8"))
+        pos += cmdsize
+    return deps
+
+
+def check_dylib_deps(path: Path, otool: Path | None):
+    if otool and otool.is_file():
+        own_out = subprocess.check_output([str(otool), "-D", str(path)], text=True).splitlines()
+        own_id = own_out[1].strip() if len(own_out) >= 2 else ""
+        out = subprocess.check_output([str(otool), "-L", str(path)], text=True)
+        raw_deps = []
+        for line in out.splitlines()[1:]:
+            line = line.strip()
+            if not line:
+                continue
+            dep = line.split(" (", 1)[0]
+            if own_id and dep == own_id:
+                continue
+            raw_deps.append(dep)
+    else:
+        raw_deps = macho_load_dylibs(path)
+    deps = []
+    for dep in raw_deps:
         deps.append(dep)
         if not (dep.startswith("/usr/lib/") or dep.startswith("/System/Library/Frameworks/")):
             raise ValueError(f"Non-system dependency in {path}: {dep}")
