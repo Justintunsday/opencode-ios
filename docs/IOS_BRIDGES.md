@@ -60,13 +60,17 @@ See the [full setup and validation contract](https://github.com/Justintunsday/io
 
 ## Bundled skills
 
-OpenCode packages contain the complete `opencode-ios` skill under
-`/var/jb/usr/lib/opencode/skills/opencode-ios`. iOSRemoteBridge packages contain
-`ios-computer-use` under `/var/jb/usr/lib/iosremotebridge/skills/ios-computer-use`.
-The files are package-owned resources, including their references and metadata;
-installing them does not overwrite user profiles or skill directories.
+The Node 26 package includes **Mobile-use** under
+`/var/jb/usr/lib/opencode/skills/mobile-use`. The CLI discovers `mobile-use`
+by default and can select it for paired iPhone screen and input tasks.
+To use it, start OpenCode from the upgraded package and ask for the current
+screen or another iPhone UI task. Device operations use the configured
+`iosremote` MCP server and existing pairing.
 
-For OpenCode v2.2.5, add the desired package skill directory to the existing
-configuration's `skills` array if it should participate in skill discovery.
-Retain existing entries and avoid loading two copies of the same skill ID.
-Other clients can reference the packaged skill directories directly.
+This package also contains `opencode-ios` under
+`/var/jb/usr/lib/opencode/skills/opencode-ios`. For additional skills, add
+their directories to the existing `skills` array. iOSRemoteBridge ships a
+compatible visual skill at
+`/var/jb/usr/lib/iosremotebridge/skills/ios-computer-use`.
+Use one copy for visual tasks. The files, including references and metadata,
+are owned by the packages.

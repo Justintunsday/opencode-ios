@@ -63,7 +63,7 @@ jobs:
   bundle:
     if: github.event_name != 'workflow_dispatch' || inputs.variant == 'all'
     name: CLI Node bundle (host smoke only, not device verification)
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 120
     env:
       # Bundle target: iPhoneOS target of the patched upstream Node build. It reuses
@@ -178,7 +178,7 @@ jobs:
   bundle-node18:
     if: github.event_name != 'workflow_dispatch' || inputs.variant == 'all'
     name: CLI Node 18 fallback bundle (hedge variant, host smoke only)
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 120
     env:
       OPENCODE_TARGET: ios-arm64
@@ -281,7 +281,7 @@ jobs:
   bundle-node26:
     needs: renderer
     name: CLI Node 26 real-TUI bundle (host smoke only, not device verification)
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 120
     env:
       OPENCODE_TARGET: ios-arm64

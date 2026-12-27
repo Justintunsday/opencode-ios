@@ -20,7 +20,7 @@ concurrency:
 jobs:
   build-renderer:
     name: OpenTUI libopentui.dylib (iPhoneOS arm64; NOT device-verified)
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 90
     env:
       OPENTUI_BUILD_DIR: dist/opentui-build

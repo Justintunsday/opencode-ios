@@ -887,7 +887,7 @@ index 4721a12..3ea3a25 100644
      return []
    })
 diff --git a/packages/cli/vite.node.config.ts b/packages/cli/vite.node.config.ts
-index 7083038..2ffb4c5 100644
+index 7083038..e6a782e 100644
 --- a/packages/cli/vite.node.config.ts
 +++ b/packages/cli/vite.node.config.ts
 @@ -27,7 +27,7 @@ function rawTextPlugin(modelsSnapshot?: string): Plugin {
@@ -971,7 +971,7 @@ index 7083038..2ffb4c5 100644
 +// the jailbreak prefix. Guarantee that prefix is on PATH (the launcher normally
 +// sets it) before any tool lookup or child process runs.
 +if (process.platform === "ios") {
-+  const __ocIosPaths = ["/var/jb/bin", "/var/jb/usr/bin", "/var/jb/usr/sbin", "/var/jb/sbin"]
++  const __ocIosPaths = ["/bin", "/usr/bin", "/usr/sbin", "/sbin"].map((dir) => (process.env.OPENCODE_IOS_PREFIX || "/var/jb") + dir)
 +  const __ocPathEntries = (process.env.PATH ?? "").split(":").filter(Boolean)
 +  const __ocMissingPaths = __ocIosPaths.filter((dir) => !__ocPathEntries.includes(dir))
 +  if (__ocMissingPaths.length > 0) process.env.PATH = [...__ocMissingPaths, ...__ocPathEntries].join(":")
@@ -1004,7 +1004,7 @@ index 7083038..2ffb4c5 100644
 +// the jailbreak prefix. Guarantee that prefix is on PATH before any tool lookup or
 +// child process runs, and give the CLI a home-rooted scratch dir (no /tmp guarantee).
 +if (process.platform === "ios") {
-+  const __ocIosPaths = ["/var/jb/bin", "/var/jb/usr/bin", "/var/jb/usr/sbin", "/var/jb/sbin"]
++  const __ocIosPaths = ["/bin", "/usr/bin", "/usr/sbin", "/sbin"].map((dir) => (process.env.OPENCODE_IOS_PREFIX || "/var/jb") + dir)
 +  const __ocPathEntries = (process.env.PATH ?? "").split(":").filter(Boolean)
 +  const __ocMissingPaths = __ocIosPaths.filter((dir) => !__ocPathEntries.includes(dir))
 +  if (__ocMissingPaths.length > 0) process.env.PATH = [...__ocMissingPaths, ...__ocPathEntries].join(":")
@@ -1250,10 +1250,10 @@ index 548686f..11e8c09 100644
  
            const filename = `ripgrep-${VERSION}-${config.platform}.${config.extension}`
 diff --git a/packages/core/src/shell/select.ts b/packages/core/src/shell/select.ts
-index 985a693..df97711 100644
+index 985a693..a4be961 100644
 --- a/packages/core/src/shell/select.ts
 +++ b/packages/core/src/shell/select.ts
-@@ -114,10 +114,29 @@ function win(options?: Options, bin?: string) {
+@@ -114,10 +114,30 @@ function win(options?: Options, bin?: string) {
    )
  }
  
@@ -1262,6 +1262,7 @@ index 985a693..df97711 100644
 +// relying on PATH or on Node's hardcoded /bin/sh default, which does not exist on
 +// the device (spawn fails with ENOENT before any command runs).
 +const IOS_SHELLS = [
++  ...(process.env.OPENCODE_IOS_PREFIX ? ["bin/sh", "usr/bin/sh", "bin/bash", "bin/zsh"].map((p) => process.env.OPENCODE_IOS_PREFIX + "/" + p) : []),
 +  "/var/jb/bin/sh",
 +  "/var/jb/usr/bin/sh",
 +  "/var/jb/bin/bash",
@@ -1285,7 +1286,7 @@ index 985a693..df97711 100644
  }
  
  function select(file: string | undefined, options?: Options, opts?: { compatible?: boolean }, bin?: string) {
-@@ -139,6 +158,13 @@ export function gitbash(options?: Options, bin?: string) {
+@@ -139,6 +159,13 @@ export function gitbash(options?: Options, bin?: string) {
  }
  
  function fallback(bin?: string) {
@@ -2160,7 +2161,7 @@ index 0000000..e8d02d6
 +})
 diff --git a/packages/tui/test/mobile-ui.test.tsx b/packages/tui/test/mobile-ui.test.tsx
 new file mode 100644
-index 0000000..8d4fad6
+index 0000000..e0d92c0
 --- /dev/null
 +++ b/packages/tui/test/mobile-ui.test.tsx
 @@ -0,0 +1,64 @@
@@ -2174,7 +2175,7 @@ index 0000000..8d4fad6
 +  await setup.waitForFrame(() => setup.renderer.currentFocusedRenderable instanceof TextareaRenderable)
 +  const input = setup.renderer.currentFocusedRenderable as TextareaRenderable
 +  input.clear()
-+  const frame = await setup.waitForFrame((frame) => frame.includes("Enter send"))
++  const frame = await setup.waitForFrame((frame) => frame.includes("Enter send") && !frame.includes("Finishing startup"))
 +  expect(frame).toContain("OpenCode")
 +  expect(frame).toContain("/ commands")
 +  expect(frame).toContain("/models")
