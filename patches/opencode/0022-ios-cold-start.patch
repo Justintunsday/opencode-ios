@@ -1,0 +1,26 @@
+diff --git a/packages/cli/src/services/standalone.ts b/packages/cli/src/services/standalone.ts
+--- a/packages/cli/src/services/standalone.ts
++++ b/packages/cli/src/services/standalone.ts
+@@ -8,7 +8,8 @@
+ 
+ const Ready = Schema.Struct({ url: Schema.String })
+ const decodeReady = Schema.decodeUnknownPromise(Schema.fromJsonString(Ready))
+-const READINESS_TIMEOUT_MS = 20_000
++// Emulated iPhones can take over a minute to load the server bundle.
++const READINESS_TIMEOUT_MS = process.env.OPENCODE_IOS === "1" ? 180_000 : 20_000
+ 
+ type Options = {
+   readonly command?: ReadonlyArray<string>
+diff --git a/packages/cli/src/services/server-connection.ts b/packages/cli/src/services/server-connection.ts
+--- a/packages/cli/src/services/server-connection.ts
++++ b/packages/cli/src/services/server-connection.ts
+@@ -48,7 +48,8 @@
+       )
+     return { endpoint } satisfies Resolved
+   }
+-  if (standalone || (yield* ServiceConfig.read()).disabled === true) {
++  // iOS cannot register the desktop background service. Explicit remote servers were handled above.
++  if (standalone || (process.env.OPENCODE_IOS === "1" && process.env.OPENCODE_IOS_MANAGED !== "1") || (yield* ServiceConfig.read()).disabled === true) {
+     return { endpoint: yield* start(), standalone: true } satisfies Resolved
+   }
+ 

@@ -96,6 +96,29 @@ jobs:
           print('DEVICE TESTS: NOT PERFORMED by CI; separate real-iPhone evidence required')
           PY
           git -C ../.. diff --exit-code
+      - name: Build and check RootHide packages
+        run: |
+          set -euo pipefail
+          for deb in dist/opencode-node26-dependent/*.deb; do
+            python3 scripts/package-roothide.py "$deb" dist/roothide
+          done
+          cd dist/roothide
+          for deb in *.deb; do
+            test "$(dpkg-deb -f "$deb" Architecture)" = iphoneos-arm64e
+            dpkg-deb -x "$deb" extracted
+          done
+          test ! -e extracted/var/jb
+          test -x extracted/usr/lib/node26/node
+          test -f extracted/usr/lib/opencode/cli/opencode.mjs
+          for f in extracted/usr/bin/*; do dash -n "$f"; done
+          sha256sum *.deb > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opencode-ios-roothide-node26
+          path: |
+            dist/roothide/*.deb
+            dist/roothide/SHA256SUMS
+          if-no-files-found: error
       - name: Record artifact checksums
         run: |
           {
