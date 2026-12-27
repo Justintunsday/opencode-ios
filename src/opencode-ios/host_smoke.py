@@ -392,6 +392,8 @@ def main() -> int:
             version_results = [item for item in results if item["node_version"] == version]
             if all(item["passed"] for item in version_results if item["kind"] == "required"):
                 for command in DEEP_COMMANDS:
+                    if command[0] != "debug":
+                        command = ["--standalone", *command]
                     result = run_command(str(runtime["binary"]), flags, bundle_dir, command, workdir, env)
                     result.update({"node_version": version, "required": False, "kind": "informational"})
                     results.append(result)

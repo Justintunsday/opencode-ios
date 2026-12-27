@@ -22,7 +22,7 @@ on:
       variant:
         description: Bundle variants to build
         type: choice
-        options: [all, node26]
+        options: [all, node26, node26-pinned]
         default: all
   push:
     branches:
@@ -50,6 +50,7 @@ on:
       - 'UPSTREAM.lock'
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -58,6 +59,7 @@ concurrency:
 
 jobs:
   renderer:
+    if: inputs.variant != 'node26-pinned'
     uses: ./.github/workflows/build-opentui-ios.yml
 
   bundle:
@@ -280,6 +282,7 @@ jobs:
   # Ship a renderer built from this revision alongside the matching OpenTUI JS binding.
   bundle-node26:
     needs: renderer
+    if: always() && !cancelled() && (needs.renderer.result == 'success' || inputs.variant == 'node26-pinned')
     name: CLI Node 26 real-TUI bundle (host smoke only, not device verification)
     runs-on: macos-15-intel
     timeout-minutes: 120
@@ -309,7 +312,19 @@ jobs:
       - name: Apply iOS patch series
         run: bash scripts/build-opencode-bundle.sh patches
 
+      - name: Download pinned OpenTUI 0.9.18 renderer
+        if: inputs.variant == 'node26-pinned'
+        uses: actions/download-artifact@v4
+        with:
+          name: opentui-ios-renderer
+          path: dist/opentui-ios-renderer
+          github-token: ${{ github.token }}
+          run-id: 52100030328
+      - name: Check pinned renderer identity
+        if: inputs.variant == 'node26-pinned'
+        run: echo '5f1e3dcb518ddd130fcc355c75f1536c43a38805c44c04e8f455a9710928ab24  dist/opentui-ios-renderer/libopentui.dylib' | shasum -a 256 -c -
       - name: Download OpenTUI iOS renderer from this build
+        if: inputs.variant != 'node26-pinned'
         uses: actions/download-artifact@v4
         with:
           name: opentui-ios-renderer

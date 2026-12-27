@@ -255,7 +255,7 @@ prepare_node18_sqljs() {
 }
 
 # --- node_modules dependency patches (node26 variant only) -------------------
-# The OpenTUI FFI loader lives in the *published* @opentui/core 0.9.9 package, so its iOS native
+# The OpenTUI FFI loader lives in the *published* @opentui/core 0.9.18 package, so its iOS native
 # asset support is patched after `bun install` (patches/opencode/node-modules/). The patch adds
 # the ios target to NATIVE_FILE_NAMES and resolves the renderer source/OTUI_ASSET_ROOT key.
 # Locate the installed @opentui/core package. bun's node_modules layout depends on the
@@ -361,7 +361,7 @@ cmd_build() {
   export OPENCODE_CHANNEL="${OPENCODE_CHANNEL:-latest}"
   log "building cli-node target=$TARGET OPENCODE_IOS=$IOS OPENCODE_IOS_NODE18=$NODE18 OPENCODE_VERSION=$OPENCODE_VERSION channel=$OPENCODE_CHANNEL"
 
-  (cd "$cli" && "$BUN" run script/build-node.ts --bundle-only --skip-install)
+  (cd "$cli" && "$BUN" run script/build-node.ts --bundle-only --skip-install --skip-web-ui)
 
   [ -f "$cli/dist-node/opencode.mjs" ] || die "build did not produce packages/cli/dist-node/opencode.mjs"
   [ -f "$cli/dist-node/assets/app-archive.bin" ] || die "build did not produce dist-node/assets/app-archive.bin"
