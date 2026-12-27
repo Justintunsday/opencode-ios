@@ -1,5 +1,9 @@
 # OpenCode for iOS
 
+**Target support: iOS 15.0–27** on jailbroken devices with a compatible Rootless or RootHide environment.
+
+iOS 15.0 is the minimum deployment target for all three native components. We tested this release on iOS 26.6.2 (23G90) in vPhone. Compatibility with other versions, including iOS 27, remains unverified.
+
 Run [OpenCode](https://github.com/anomalyco/opencode) in a terminal on a jailbroken iPhone. This release packages OpenCode **2.6.7** with a full-screen interface that fits above the on-screen keyboard. The CLI and its local server run on the phone. Model requests use the provider you select.
 
 **iOS package 2.6.7-2** · Node.js 26.13.0 · OpenTUI 0.9.18
