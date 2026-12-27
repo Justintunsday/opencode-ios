@@ -2,6 +2,10 @@ name: Publish OpenCode iOS 13.0 rootful pre-release
 
 on:
   workflow_dispatch:
+  push:
+    branches: [ios13-rootful]
+    paths:
+      - '.github/workflows/publish-ios13-rootful-release.yml'
 
 permissions:
   contents: write
