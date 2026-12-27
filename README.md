@@ -1,268 +1,103 @@
-# OpenCode iOS
+# OpenCode for iOS
 
-## iOS 26.6.2 preview · OpenCode 2.6.7-2
+Run [OpenCode](https://github.com/anomalyco/opencode) in a terminal on a jailbroken iPhone. This preview packages OpenCode **2.6.7** with a full-screen interface that fits above the on-screen keyboard. The CLI and its local server run on the phone. Model requests use the provider you select.
 
-Use the pair of packages matching the bootstrap. Install node26 26.13.0-2 first and then opencode 2.6.7-2. Run `opencode` in a UTF-8 terminal. Use `/models` to select a model and `/exit` to quit.
+**iOS package 2.6.7-2** 路 Node.js 26.13.0 路 OpenTUI 0.9.18
 
-| Bootstrap | Debian architecture | Layout | Verification on iOS 26.6.2 (23G90) |
-| --- | --- | --- | --- |
-| RootHide | iphoneos-arm64e | /usr under the active jbroot | Both packages installed on vPhone. iGhostVT reached Ready and opened the model picker as mobile. |
-| Rootless | iphoneos-arm64 | /var/jb/usr | Extracted together into a temporary prefix on the same VM. Version and help passed via sh. An SSH PTY reached Ready, opened /models and exited cleanly with /exit. Native Rootless installation remains untested. |
+<p>
+  <img src="docs/images/ios26-home.png" width="300" alt="OpenCode ready for input in iGhostVT with the iOS keyboard open">
+  <img src="docs/images/ios26-models.png" width="300" alt="OpenCode model picker with a search field and a list of available models">
+</p>
 
-The terminal build uses OpenTUI 0.9.18 and omits the desktop web application. A private server starts with each local CLI session. Set `OPENCODE_IOS_MANAGED=1` to opt back into upstream service handling. Cold starts can take over a minute on an emulated phone. The iOS server readiness timeout is 180 seconds. An explicit `--server` still takes precedence.
+Captured in iGhostVT on a RootHide vPhone running iOS 26.6.2 (23G90).
 
-The VM logged a models.dev refresh timeout and an unsupported watcher backend for the bundled mobile-use directory. The local event stream connected after retries. Live model generation, skill hot reload and physical devices have not been verified. The Windows build pins in `packaging/node26-dependent/pins-windows-267.json` identify the tested packages. The macOS CI build is independently pinned in `pins.json`.
+## Download
 
-### Building both packages
+Choose the archive for your **jailbreak environment**. Both archives contain two Debian packages and a checksum file. Keep the packages from the same archive together.
 
-1. Run the Build OpenCode CLI iOS bundle workflow with `node26` to compile the renderer from source, or `node26-pinned` to use the SHA-checked renderer from run 52100030328 while the artifact is available.
-2. Review the bundle manifest, runtime and renderer hashes and update the packaging pins. Run the external node26 packaging workflow. It produces separate Rootless and RootHide archives.
-3. For local assembly run `python3 scripts/package-dependent-node26.py --node-package NODE_DEB --cli CLI_DIR --pin PIN_JSON --output OUT`. For each rootless deb run `python3 scripts/package-roothide.py DEB OUT_RH --pin PIN_JSON`.
-
-## Earlier builds
-
-| | Stable | Experimental |
+| Environment | Debian architecture | GitHub Actions artifact |
 | --- | --- | --- |
-| Version | `v2.2.5-ios.5` | `2.2.5-5` / `node26test.8` |
-| Node.js | Embedded 22.9.0 | Separate `node26` `26.13.0-2` package |
-| Interface | Line-based REPL | Full-screen OpenTUI terminal interface |
-| Intended use | Stable, documented workflow | Full terminal interface on a phone |
-| Status | Device-verified | Device-verified on iPhone SE 2 / iOS 16.1.1 |
+| RootHide | `iphoneos-arm64e` | [Download RootHide](https://github.com/Justintunsday/opencode-ios/actions/runs/52104885470/artifacts/17973289757) |
+| Rootless | `iphoneos-arm64` | [Download Rootless](https://github.com/Justintunsday/opencode-ios/actions/runs/52104885470/artifacts/17973633746) |
 
-## Requirements
+Sign in to GitHub to download [build artifacts](https://github.com/Justintunsday/opencode-ios/actions/runs/52104885470). These links expire. See [Building from source](#building-from-source) if the artifacts have expired.
 
-- A **jailbroken, arm64 iPhone** with a **rootless** bootstrap (`/var/jb`), such as
-  Dopamine. Rootful jailbreaks and other prefixes are not supported.
-- Procursus `dpkg` and a shell from that bootstrap.
-- iOS 15.0 or newer; the device used for testing runs iOS 16.1.1.
-- A terminal application — NewTerm 3 or an SSH session. The terminal interface requires
-  a TTY.
-- Approximately 150 MB of free space under `/var/jb`.
-- A model provider account or API key.
-- Optional: `git`, if the agent is expected to work with git repositories
-  (`sudo apt-get install -y git`).
+If you are unsure which archive to use, run `dpkg --print-architecture` in your iPhone terminal and match the result to the table.
 
-## Install the terminal interface build
+## Install and run
 
-Download the package artifact from a computer with GitHub CLI authenticated:
+1. Extract the ZIP. If you already have Node.js installed, check which package owns the `node` command before replacing it. Avoid forcing a file overwrite.
+2. In Sileo, install **node26 26.13.0-2** first, then **opencode 2.6.7-2**. You can also queue both packages in one transaction.
+3. Open a UTF-8 terminal as the regular `mobile` user. Change to your project directory and run the following commands.
 
 ```sh
-gh run download 41649519712 -R Justintunsday/opencode-ios \
-  -n opencode-ios-rootless-node26 -D opencode-ios
-```
-
-Transfer the directory to the device, then install the runtime and the application:
-
-```sh
-cd opencode-ios
-sha256sum -c SHA256SUMS
-sudo dpkg -i node26_26.13.0-2_iphoneos-arm64.deb OpenCode-iOS-rootless-node26.deb
-```
-
-Verify the installation:
-
-```sh
-node --version                 # v26.13.0
-node -p 'process.platform'     # ios
-opencode --version             # opencode2-node v2.2.5
-```
-
-Open a project and start the application:
-
-```sh
-cd /var/mobile/Documents
+node --version
+opencode --version
 opencode
 ```
 
-Notes:
+The version commands should print `v26.13.0` and `opencode2-node v2.6.7`. Wait for **Ready** in the upper-right corner. A cold start on vPhone can take over a minute.
 
-- If an old prototype `nodejs26-ios` package is installed, remove it first. The public
-  command is now `node`.
-- Configuration, credentials and sessions are stored in the home directory and are
-  preserved across package upgrades.
+Enter `/models` to choose a model. Use `/connect` if your provider requires credentials. Type a prompt and press Enter to send it.
 
-To use the stable build, install it from the
-[`v2.2.5-ios.5` release](https://github.com/Justintunsday/opencode-ios/releases/tag/v2.2.5-ios.5).
-Detailed installation, upgrade and uninstallation procedures are documented in
-[docs/INSTALL.md](docs/INSTALL.md).
-
-## First run
-
-On first launch, run `/connect` to configure a model provider, then `/models` to select
-a model. The interface and local CLI features are available before a provider is
-configured; only model requests require one.
-
-Common actions:
-
-| Action | Key or command |
+| Action | Command or key |
 | --- | --- |
-| Send a message | Enter |
-| Insert a newline without sending | Ctrl+J (Shift+Enter on terminals that send it) |
-| Open the command menu | `/` |
-| Close a menu or cancel | Esc |
-| Switch models | `/models` |
-| Browse or create sessions | `/sessions`, `/new` |
+| Show available commands | `/` |
+| Browse sessions or start a new one | `/sessions` or `/new` |
+| Insert a line break | Ctrl+J |
+| Close a menu | Esc |
 | Quit | `/exit` |
 
-The home screen omits the large startup logo on small displays, keeps status and common
-commands visible, and anchors the composer at the bottom. Long conversations use a single
-column so that text remains readable at phone width. Rotating the device or opening the
-keyboard reflows the layout without discarding an unsent draft.
+For a readable layout, leave at least 40 columns and 12 rows visible above the keyboard. Below 24 columns or 8 rows, OpenCode asks you to resize the terminal.
 
-## Interface layout
+## What we tested
 
-The images below are native OpenTUI test frames rendered with desktop fonts; they are not
-device screenshots. Both use a 40×12 viewport and show the layout before and after the
-mobile pass:
-
-| Before: the logo pushes the composer off-screen | After: input and hints remain visible |
+| Environment | Result |
 | --- | --- |
-| ![Old 40×12 layout](docs/images/mobile-before-40x12.png) | ![Mobile 40×12 layout](docs/images/mobile-after-40x12.png) |
+| RootHide on iOS 26.6.2 | Installed both packages with `dpkg`, verified the installed files, and launched OpenCode as `mobile`. The interface reached Ready, opened the model picker, and returned to the prompt. |
+| Rootless packages on the same VM | Extracted both packages into a temporary directory and ran the launcher through `sh` with `OPENCODE_IOS_PREFIX`. Version, help, the model picker, and `/exit` worked in an SSH terminal. Installation on a native Rootless device remains unverified. |
+| Build hosts | The mobile test suite passed all 37 tests. CI checked the renderer, ran CLI smoke tests, and validated both Debian package layouts. |
 
-The interface is intentionally minimal. Animations are disabled by default, the cursor is
-a non-blinking bar, and on EverTerm the renderer no longer emits the synchronized-output
-frames that previously caused full-screen flashing. The current frame stream contains no
-synchronization frames, and idle periods produce no output.
+The screenshots and device results use the [locally built CLI](packaging/node26-dependent/pins-windows-267.json). The download links point to a [separate macOS CI build](packaging/node26-dependent/pins.json) of the same version. The CLI hashes differ. Both builds use the same Node.js runtime and signed iPhoneOS renderer.
 
-## Feature status
-
-- **Full terminal interface.** Sessions, streaming responses, tool calls, model selection
-  and history are rendered by the OpenTUI renderer.
-- **Phone-oriented layout.** The interface remains usable at 24×8 columns; 40×12 or
-  larger is recommended. Drafts survive rotation and keyboard changes.
-- **Flicker-free rendering on EverTerm.** The iOS build suppresses DECSET 2026
-  synchronized-output frames, which EverTerm rendered as a full-screen present. The
-  change was confirmed by user A/B testing and by captured frame data.
-- **POSIX compatibility.** The `node26` runtime includes a compatibility dylib that
-  implements unnamed POSIX semaphores and System V shared memory. The device matrix
-  reports 21 PASS / 0 unsupported / 0 fail.
-- **Optional root execution.** A separate, opt-in root-owned server can execute tools
-  with root privileges while the terminal interface continues to run as the normal user.
-
-## Limitations
-
-A complete list is available in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md);
-the principal items are:
-
-- Node user-facing `worker_threads` are not supported. iOS page-permission changes apply
-  process-wide, so background isolates cannot safely execute JIT code.
-- Interactive terminal panes fall back to pipes; a native PTY is not available.
-- File watching uses polling instead of a native watcher.
-- Tree-sitter workers are disabled; code blocks are rendered as plain text.
-- npm and npx are not included.
-- `git` is not installed by default.
-- Large sessions can exceed the memory limit of the iPhone SE 2. The launcher caps V8
-  old-space at 1536 MiB; this value can be adjusted with
-  `OPENCODE_IOS_MAX_OLD_SPACE_MB` with caution.
-- Clipboard integration, Ghostty panes and audio have not been fully validated.
-- Arabic and other RTL text retain logical order; final shaping depends on the terminal.
-- Provider authentication, billing and network behaviour are outside the scope of this
-  project's test coverage.
-
-## Optional root execution
-
-For system services and screenshot/input tools, see the separate
-[optional bridge integration](docs/IOS_BRIDGES.md). New packages include
-`opencode-ios-bridge setup` and `doctor` to configure both bridges and check
-their shared Python 3.9-compatible MCP entry point.
-
-Certain operations — installing packages, modifying system paths, managing services —
-require root privileges. As an alternative to running the entire application as root,
-this repository provides an optional root-owned server on `127.0.0.1` with HTTP Basic
-authentication, and a normal-user terminal client (`opencode-root`) that connects to it.
-
-```sh
-# one-time setup, as root
-sudo /var/jb/bin/sh /path/to/packaging/root-service/install-root-service.sh
-
-opencode-root                        # terminal client backed by the root server
-sudo opencode-root-service status    # stop | start | restart
-```
-
-The feature is optional, is not enabled by the package, and introduces a local
-privilege-escalation path. The password must be readable by the mobile user, which means
-that any local process running as `mobile` that can read the password file could also
-connect to the root server. Use this feature only on a device under your control. Full
-details and the security model are documented in
-[docs/ROOT_SERVICE.md](docs/ROOT_SERVICE.md).
-
-## Architecture
-
-The implementation consists of three components.
-
-**The CLI** is upstream OpenCode, pinned in [UPSTREAM.lock](UPSTREAM.lock) and maintained
-with a patch series rather than a complete fork. The iOS-specific changes are limited to
-path and bootstrap assumptions, terminal detection, the mobile layout and renderer
-integration.
-
-**The runtime** is a separate Node.js 26.13.0 port in
-[nodejs26-ios](https://github.com/Justintunsday/nodejs26-ios). It uses an mprotect-based
-RW→RX model with the `--single-threaded` flag, a minimal two-key entitlement set, libffi
-callbacks for `node:ffi`, and the POSIX compatibility shim. That repository also contains
-the JIT, WebAssembly and POSIX device evidence.
-
-**The renderer** is `@opentui/core`, cross-compiled and signed for iPhoneOS arm64. It
-retains the original signature, limits output to 20 FPS, removes the DECSET 2026 envelope
-and implements the narrow-screen layout. Build instructions and constraints are documented
-in [docs/OPENTUI_IOS.md](docs/OPENTUI_IOS.md).
-
-Packaging is intentionally straightforward: standard rootless Debian packages,
-exact-version dependencies, SHA-256 inventories and no self-updater. The OpenCode package
-depends on the runtime package rather than embedding a second Node binary.
+The VM timed out while refreshing the online model catalog. The model picker still opened. We did not test provider sign-in, live model responses, or a physical iPhone.
 
 ## Troubleshooting
 
-**`opencode: command not found`** — ensure that `/var/jb/usr/bin` is present in `PATH`, or
-invoke `/var/jb/usr/bin/opencode` directly.
+- **The terminal stays blank during startup.** Each local session starts a private server. The CLI allows up to 180 seconds for it to become ready. If startup fails, check both version commands and confirm that the packages match your bootstrap.
+- **The interface asks you to resize.** Reduce the terminal font size, hide the keyboard, or rotate the phone.
+- **A project command is missing.** Install `git` or `ripgrep` separately if your workflow needs them. The runtime does not include `npm` or `npx`.
+- **Changes to a bundled skill do not appear.** Restart OpenCode. The VM reported an unsupported file watcher for the bundled `mobile-use` directory.
 
-**`EADDRINUSE` when starting** — a background service is holding the port. Run
-`opencode --standalone` to start a private server, or terminate the previous session
-first.
-
-**The screen flashes on every change** — update to the `node26test.8` build. Older
-releases wrapped frames in DECSET 2026, which EverTerm presents as a full-screen flash.
-
-**`dpkg` reports an unsatisfied node26 dependency** — install the matching runtime deb
-from the same artifact directory. The OpenCode package requires the exact `26.13.0-2`
-version.
-
-**The upgrade does not appear to take effect** — terminate the running interface
-completely, then start `opencode` again. The previous process continues to use the
-previous code.
-
-**A script does not behave as expected outside a terminal** — non-TTY execution is
-intentionally unsupported; such runs print guidance and exit with status 1. Use
-`opencode run --standalone "..."` for scripting.
-
-**The process is terminated during a large session** — this is caused by system memory
-pressure rather than a crash in the port. Use a smaller session or adjust
-`OPENCODE_IOS_MAX_OLD_SPACE_MB` with caution.
+The iOS build omits the desktop web app. Embedded terminal panes use pipes, and Tree-sitter workers are disabled. See [known limitations](docs/KNOWN_LIMITATIONS.md) for more background.
 
 ## Building from source
 
-The upstream revision is pinned, the patches are maintained in the repository, and the
-runtime is built in its own repository. Hosted CI runners cannot execute iPhoneOS
-binaries; CI therefore verifies assembly and static properties, while device acceptance
-remains a separate, documented step.
+The port pins [upstream source revisions](UPSTREAM.lock) and applies [iOS patches](patches/opencode) before bundling the CLI with Bun. On the phone, [Node.js 26](https://github.com/Justintunsday/nodejs26-ios) loads the [native OpenTUI renderer](docs/OPENTUI_IOS.md) through `node:ffi`.
 
-| Workflow | Build output |
-| --- | --- |
-| `build-opencode.yml` | The JS CLI and mobile terminal interface, plus host tests |
-| `build-opentui-ios.yml` | The signed iPhoneOS native renderer |
-| `package-rootless-node26.yml` | The OpenCode package that depends on the external Node runtime |
-| `package-rootless.yml` | The stable Node 22 release line |
+1. Run the [CLI workflow](.github/workflows/build-opencode.yml) on this branch. Select `node26` to compile the renderer from source. The `node26-pinned` option reuses the verified renderer from [run 52100030328](https://github.com/Justintunsday/opencode-ios/actions/runs/52100030328) while that artifact is available.
+2. Review the CLI manifest and checksums. Update the run IDs and hashes in [pins.json](packaging/node26-dependent/pins.json) and commit them to your build branch.
+3. Run the [packaging workflow](.github/workflows/package-rootless-node26.yml) on that branch. It assembles and validates both Rootless and RootHide archives.
+
+For local assembly, set `NODE_DEB` to the pinned Rootless runtime package and `CLI_DIR` to the extracted CLI artifact directory. Run these commands from the repository root.
 
 ```sh
-gh workflow run build-opencode.yml -R Justintunsday/opencode-ios -f variant=node26
+python3 scripts/package-dependent-node26.py \
+  --node-package "$NODE_DEB" --cli "$CLI_DIR" --output dist/rootless
+
+for deb in dist/rootless/*.deb; do
+  python3 scripts/package-roothide.py "$deb" dist/roothide
+done
 ```
 
-Architecture notes are documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); build
-details are documented in [docs/OPENCODE_BUILD.md](docs/OPENCODE_BUILD.md). The interface
-follows the existing Solid/OpenTUI structure, with visual direction from
-[pageton/tui-design-skill](https://github.com/pageton/tui-design-skill).
+Rootless installs under `/var/jb`. RootHide installs under the active bootstrap and resolves its randomized path at launch. To use an existing remote server, pass `--server` with its URL. Set `OPENCODE_IOS_MANAGED=1` to opt into upstream background service handling.
 
-## Credits
+## Related documentation
 
-This is an independent port. OpenCode, Node.js and OpenTUI remain the property of their
-respective authors and retain their original licenses. See [LICENSE](LICENSE) and
-[NOTICE](NOTICE) for details.
+- [Optional iOS bridges](docs/IOS_BRIDGES.md) and [root service](docs/ROOT_SERVICE.md)
+- [Runtime design](docs/NODE26_EXTERNAL_RUNTIME.md) and [architecture](docs/ARCHITECTURE.md)
+- [Earlier Node 22 release](https://github.com/Justintunsday/opencode-ios/releases/tag/v2.2.5-ios.5) with the line-based interface
+
+## Credits and licensing
+
+This independent community port builds on OpenCode, Node.js, and OpenTUI. The mobile layout draws on [pageton/tui-design-skill](https://github.com/pageton/tui-design-skill). See [LICENSE](LICENSE) and [NOTICE](NOTICE) for licensing and attribution.
