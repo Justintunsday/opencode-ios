@@ -1,0 +1,16 @@
+{
+  "node_package_repository": "Justintunsday/nodejs26-ios",
+  "node_package_run": "41648623126",
+  "node_package_artifact": "node26-rootless",
+  "node_package_sha256": "8e9979639645fb57262653c84dd705a0fab12acf3e8e4e8b9cb5f7ef793f63b9",
+  "node_package_version": "26.13.0-2",
+  "node_sha256": "84613100b3d31a747a55d1132906bfef9417b15a1e33a4088ff1da5956e61ef9",
+  "cli_run": "local-windows-bun-1.4.4",
+  "cli_artifact": "opencode-cli-node26-ios",
+  "cli_sha256": "0b6ad8b15179345150b5c51cf6e2d6fa0074957a40ba2f2f62c2f91cef302eab",
+  "renderer_run": "52100030328",
+  "renderer_sha256": "5f1e3dcb518ddd130fcc355c75f1536c43a38805c44c04e8f455a9710928ab24",
+  "opencode_version": "2.6.7-2",
+  "experimental_label": "v2.6.7-ios.2-node26",
+  "source_date_epoch": 1798370860
+}

@@ -1,6 +1,25 @@
 # OpenCode iOS
 
-## Builds
+## iOS 26.6.2 preview · OpenCode 2.6.7-2
+
+Use the pair of packages matching the bootstrap. Install node26 26.13.0-2 first and then opencode 2.6.7-2. Run `opencode` in a UTF-8 terminal. Use `/models` to select a model and `/exit` to quit.
+
+| Bootstrap | Debian architecture | Layout | Verification on iOS 26.6.2 (23G90) |
+| --- | --- | --- | --- |
+| RootHide | iphoneos-arm64e | /usr under the active jbroot | Both packages installed on vPhone. iGhostVT reached Ready and opened the model picker as mobile. |
+| Rootless | iphoneos-arm64 | /var/jb/usr | Extracted together into a temporary prefix on the same VM. Version and help passed via sh. An SSH PTY reached Ready, opened /models and exited cleanly with /exit. Native Rootless installation remains untested. |
+
+The terminal build uses OpenTUI 0.9.18 and omits the desktop web application. A private server starts with each local CLI session. Set `OPENCODE_IOS_MANAGED=1` to opt back into upstream service handling. Cold starts can take over a minute on an emulated phone. The iOS server readiness timeout is 180 seconds. An explicit `--server` still takes precedence.
+
+The VM logged a models.dev refresh timeout and an unsupported watcher backend for the bundled mobile-use directory. The local event stream connected after retries. Live model generation, skill hot reload and physical devices have not been verified. The Windows build pins in `packaging/node26-dependent/pins-windows-267.json` identify the tested packages. The macOS CI build is independently pinned in `pins.json`.
+
+### Building both packages
+
+1. Run the Build OpenCode CLI iOS bundle workflow with `node26` to compile the renderer from source, or `node26-pinned` to use the SHA-checked renderer from run 52100030328 while the artifact is available.
+2. Review the bundle manifest, runtime and renderer hashes and update the packaging pins. Run the external node26 packaging workflow. It produces separate Rootless and RootHide archives.
+3. For local assembly run `python3 scripts/package-dependent-node26.py --node-package NODE_DEB --cli CLI_DIR --pin PIN_JSON --output OUT`. For each rootless deb run `python3 scripts/package-roothide.py DEB OUT_RH --pin PIN_JSON`.
+
+## Earlier builds
 
 | | Stable | Experimental |
 | --- | --- | --- |

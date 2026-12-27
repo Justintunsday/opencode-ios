@@ -66,5 +66,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--pin", type=Path, default=ROOT / "packaging/node26-dependent/pins.json")
     args = parser.parse_args()
-    convert(args.source, args.output, json.loads((ROOT / "packaging/node26-dependent/pins.json").read_text()))
+    convert(args.source, args.output, json.loads(args.pin.read_text()))
