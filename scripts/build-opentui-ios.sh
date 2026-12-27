@@ -49,8 +49,8 @@ ZIG_MIRRORS=(
   "https://zig.tilok.dev"
 )
 
-TARGET="${OPENTUI_IOS_TARGET:-aarch64-ios.15.0}"
-MAX_MINOS="${OPENTUI_IOS_MAX_MINOS:-16.1.1}"
+TARGET="${OPENTUI_IOS_TARGET:-aarch64-ios.13.0}"
+MAX_MINOS="${OPENTUI_IOS_MAX_MINOS:-13.0.0}"
 DYLIB_NAME="libopentui.dylib"
 ARTIFACT_NAME="opentui-ios-renderer"
 
@@ -363,16 +363,33 @@ cmd_package() {
     xcrun clang++ --version | head -n 2
   } >"$DIST/clang-link.txt"
 
+  local shim_dir="$BUILD_DIR/ios13-compat"
+  local shim_c="$ROOT/packaging/theos-opentui-ios13-compat/ios13_compat.c"
+  local shim_cpp="$ROOT/packaging/theos-opentui-ios13-compat/ios13_libcxx_compat.cpp"
+  local shim_objs=()
+  if [ -f "$shim_c" ] && [ -f "$shim_cpp" ]; then
+    mkdir -p "$shim_dir"
+    log "compiling iOS 13 compatibility shims"
+    xcrun clang -target "arm64-apple-ios13.0" -isysroot "$IOS_SDK" -Os -fPIC \
+      -c "$shim_c" -o "$shim_dir/ios13_compat.o" >>"$DIST/clang-link.txt" 2>&1 ||
+      die "failed to compile ios13_compat.c (see $DIST/clang-link.txt)"
+    xcrun clang++ -target "arm64-apple-ios13.0" -isysroot "$IOS_SDK" -std=c++17 -Os -fPIC \
+      -c "$shim_cpp" -o "$shim_dir/ios13_libcxx_compat.o" >>"$DIST/clang-link.txt" 2>&1 ||
+      die "failed to compile ios13_libcxx_compat.cpp (see $DIST/clang-link.txt)"
+    shim_objs=("$shim_dir/ios13_compat.o" "$shim_dir/ios13_libcxx_compat.o")
+  fi
+
   log "clang/ld64 linking $DIST/$DYLIB_NAME"
-  if ! xcrun clang++ -dynamiclib -target "arm64-apple-ios15.0" -isysroot "$IOS_SDK" \
+  if ! xcrun clang++ -dynamiclib -target "arm64-apple-ios13.0" -isysroot "$IOS_SDK" \
     -o "$DIST/$DYLIB_NAME" \
     -install_name "@rpath/$DYLIB_NAME" \
     -Wl,-force_load,"$src_static" \
     -Wl,-exported_symbols_list,"$exported_symbols" \
+    "${shim_objs[@]}" \
     "$compiler_rt" \
     -lc++ -lc++abi \
     -framework CoreFoundation -framework CoreAudio -framework AudioToolbox \
-    -framework Foundation -framework AVFoundation -framework AVFAudio \
+    -framework Foundation -framework AVFoundation \
     -framework ImageIO -framework CoreGraphics \
     >>"$DIST/clang-link.txt" 2>&1; then
     log "clang link failed; last 120 log lines:"
@@ -422,7 +439,7 @@ cmd_package() {
     echo "library_sha256=$sha"
     echo "library_linker=clang/ld64 (Xcode clang++ -dynamiclib), from the Zig static archive"
     echo "library_zigtarget=$TARGET"
-    echo "library_min_ios=15.0"
+    echo "library_min_ios=13.0"
     echo "zig_static_lib_size=$size_static"
     echo "zig_static_lib_sha256=$sha_static"
     echo "zig_compiler_rt_sha256=$sha_rt"
