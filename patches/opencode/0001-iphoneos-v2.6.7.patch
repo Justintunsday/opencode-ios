@@ -2161,10 +2161,10 @@ index 0000000..e8d02d6
 +})
 diff --git a/packages/tui/test/mobile-ui.test.tsx b/packages/tui/test/mobile-ui.test.tsx
 new file mode 100644
-index 0000000..e0d92c0
+index 0000000..e3ab576
 --- /dev/null
 +++ b/packages/tui/test/mobile-ui.test.tsx
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,69 @@
 +import { expect, test } from "bun:test"
 +import { TextareaRenderable } from "@opentui/core"
 +import { createAppFixture } from "./fixture/app"
@@ -2175,7 +2175,12 @@ index 0000000..e0d92c0
 +  await setup.waitForFrame(() => setup.renderer.currentFocusedRenderable instanceof TextareaRenderable)
 +  const input = setup.renderer.currentFocusedRenderable as TextareaRenderable
 +  input.clear()
-+  const frame = await setup.waitForFrame((frame) => frame.includes("Enter send") && !frame.includes("Finishing startup"))
++  // StartupLoading holds its overlay for three seconds of wall time, independent of frame count.
++  const frame = await setup.waitForFrame(async (frame) => {
++    if (frame.includes("Enter send") && !frame.includes("Finishing startup")) return true
++    await Bun.sleep(200)
++    return false
++  }, { maxPasses: 40 })
 +  expect(frame).toContain("OpenCode")
 +  expect(frame).toContain("/ commands")
 +  expect(frame).toContain("/models")
