@@ -22,6 +22,8 @@ RENDERER = "assets/@opentui/core-ios-arm64/libopentui.dylib"
 def check_dylib_deps(path: Path, otool: Path | None):
     if not otool or not otool.is_file():
         return []
+    own_out = subprocess.check_output([str(otool), "-D", str(path)], text=True).splitlines()
+    own_id = own_out[1].strip() if len(own_out) >= 2 else ""
     out = subprocess.check_output([str(otool), "-L", str(path)], text=True)
     deps = []
     for line in out.splitlines()[1:]:
@@ -29,6 +31,8 @@ def check_dylib_deps(path: Path, otool: Path | None):
         if not line:
             continue
         dep = line.split(" (", 1)[0]
+        if own_id and dep == own_id:
+            continue
         deps.append(dep)
         if not (dep.startswith("/usr/lib/") or dep.startswith("/System/Library/Frameworks/")):
             raise ValueError(f"Non-system dependency in {path}: {dep}")
