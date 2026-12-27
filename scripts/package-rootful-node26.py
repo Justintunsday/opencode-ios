@@ -47,6 +47,7 @@ def main():
     p.add_argument("--node-version", default="26.13.0-3+ios13")
     p.add_argument("--opencode-version", default="2.6.7-3+ios13")
     p.add_argument("--min-ios", default="13.0.0")
+    p.add_argument("--build-toolchain", default="GitHub Actions macOS Xcode 16.4 (Apple clang/ld64 + codesign for dylibs, ldid for node)")
     p.add_argument("--otool", type=Path, default=Path("/home/antigravity/theos/toolchain/linux/iphone/bin/otool"))
     p.add_argument("--output", type=Path, default=ROOT / "dist/rootful-ios13")
     args = p.parse_args()
@@ -84,7 +85,7 @@ def main():
         "architecture": "iphoneos-arm",
         "min_ios": ".".join(map(str, node_minos)),
         "compat_min_ios": ".".join(map(str, compat_minos)),
-        "build_toolchain": "theos (roothide/theos) + iPhoneOS13.7.sdk + ld64 + ldid + clang-18",
+        "build_toolchain": args.build_toolchain,
         "node_sha256": sha256(node_bytes),
         "compat_sha256": sha256(compat_bytes),
         "linked_dylibs": node_deps,
@@ -115,7 +116,7 @@ Conflicts: nodejs
 Homepage: https://github.com/Justintunsday/nodejs26-ios
 Description: Node.js 26.13.0 runtime for rootful jailbroken iOS 13-14+
  Native iPhoneOS arm64 Node.js 26.13.0 with full ICU, WebAssembly, and node:ffi.
- Rootful build (/) compiled with Theos + iPhoneOS13.7.sdk (minOS 13.0).
+ Rootful build (/) with deployment target iOS 13.0 (minOS 13.0).
  Includes libios-posix-compat.dylib for unnamed semaphores and shmget emulation.
  Device execution on iOS 13-14 is UNVERIFIED ON DEVICE.
 """.encode()
@@ -143,10 +144,10 @@ Description: Node.js 26.13.0 runtime for rootful jailbroken iOS 13-14+
         packaged_manifest["opentui_renderer"]["sha256_matches_expected"] = True
         packaged_manifest["opentui_renderer"]["format"] = (
             f"Mach-O iPhoneOS arm64 dylib (minOS {'.'.join(map(str, renderer_minos))}), "
-            "built locally with Zig 0.17.1 + Theos iPhoneOS13.7.sdk + ld64 + ldid"
+            "built with Zig 0.17.1 + GitHub Actions Xcode 16.4 clang/ld64 + Apple codesign (ad-hoc)"
         )
     packaged_manifest["notes"] = list(packaged_manifest.get("notes", [])) + [
-        f"Rootful iOS 13.0+ build: replaced {RENDERER} with locally compiled minOS {'.'.join(map(str, renderer_minos))} dylib (sha256 {renderer_sha})."
+        f"Rootful iOS 13.0+ build: replaced {RENDERER} with GitHub Actions built minOS {'.'.join(map(str, renderer_minos))} dylib (sha256 {renderer_sha})."
     ]
 
     oc_files = {
@@ -205,7 +206,7 @@ Depends: firmware (>= 13.0), node26 (= {args.node_version})
 Recommends: git
 Homepage: https://github.com/Justintunsday/opencode-ios
 Description: OpenCode v2.6.7 native TUI for rootful jailbroken iOS 13-14+
- Rootful iPhoneOS arm64 package built with Theos + iPhoneOS13.7.sdk (minOS 13.0).
+ Rootful iPhoneOS arm64 package built via GitHub Actions Xcode 16.4 (minOS 13.0).
  Uses standalone node26 (= {args.node_version}) and OpenTUI 0.9.18 renderer.
  Installs under /usr/bin and /usr/lib/opencode.
  Device execution on iOS 13-14 is UNVERIFIED ON DEVICE.
