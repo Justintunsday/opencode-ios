@@ -1,8 +1,8 @@
 # OpenCode for iOS
 
-Run [OpenCode](https://github.com/anomalyco/opencode) in a terminal on a jailbroken iPhone. This preview packages OpenCode **2.6.7** with a full-screen interface that fits above the on-screen keyboard. The CLI and its local server run on the phone. Model requests use the provider you select.
+Run [OpenCode](https://github.com/anomalyco/opencode) in a terminal on a jailbroken iPhone. This release packages OpenCode **2.6.7** with a full-screen interface that fits above the on-screen keyboard. The CLI and its local server run on the phone. Model requests use the provider you select.
 
-**iOS package 2.6.7-2** 路 Node.js 26.13.0 路 OpenTUI 0.9.18
+**iOS package 2.6.7-2** · Node.js 26.13.0 · OpenTUI 0.9.18
 
 <p>
   <img src="docs/images/ios26-home.png" width="300" alt="OpenCode ready for input in iGhostVT with the iOS keyboard open">
@@ -15,12 +15,12 @@ Captured in iGhostVT on a RootHide vPhone running iOS 26.6.2 (23G90).
 
 Choose the archive for your **jailbreak environment**. Both archives contain two Debian packages and a checksum file. Keep the packages from the same archive together.
 
-| Environment | Debian architecture | GitHub Actions artifact |
+| Environment | Debian architecture | Release archive |
 | --- | --- | --- |
-| RootHide | `iphoneos-arm64e` | [Download RootHide](https://github.com/Justintunsday/opencode-ios/actions/runs/52104885470/artifacts/17973289757) |
-| Rootless | `iphoneos-arm64` | [Download Rootless](https://github.com/Justintunsday/opencode-ios/actions/runs/52104885470/artifacts/17973633746) |
+| RootHide | `iphoneos-arm64e` | [Download RootHide](https://github.com/Justintunsday/opencode-ios/releases/download/v2.6.7-ios.2-node26/OpenCode-2.6.7-2-RootHide.zip) |
+| Rootless | `iphoneos-arm64` | [Download Rootless](https://github.com/Justintunsday/opencode-ios/releases/download/v2.6.7-ios.2-node26/OpenCode-2.6.7-2-Rootless.zip) |
 
-Sign in to GitHub to download [build artifacts](https://github.com/Justintunsday/opencode-ios/actions/runs/52104885470). These links expire. See [Building from source](#building-from-source) if the artifacts have expired.
+Check the downloaded ZIP against the [SHA-256 checksums](https://github.com/Justintunsday/opencode-ios/releases/download/v2.6.7-ios.2-node26/SHA256SUMS-2.6.7-2.txt) before installing.
 
 If you are unsure which archive to use, run `dpkg --print-architecture` in your iPhone terminal and match the result to the table.
 
@@ -58,7 +58,7 @@ For a readable layout, leave at least 40 columns and 12 rows visible above the k
 | Rootless packages on the same VM | Extracted both packages into a temporary directory and ran the launcher through `sh` with `OPENCODE_IOS_PREFIX`. Version, help, the model picker, and `/exit` worked in an SSH terminal. Installation on a native Rootless device remains unverified. |
 | Build hosts | The mobile test suite passed all 37 tests. CI checked the renderer, ran CLI smoke tests, and validated both Debian package layouts. |
 
-The screenshots and device results use the [locally built CLI](packaging/node26-dependent/pins-windows-267.json). The download links point to a [separate macOS CI build](packaging/node26-dependent/pins.json) of the same version. The CLI hashes differ. Both builds use the same Node.js runtime and signed iPhoneOS renderer.
+The release archives contain the [locally built CLI](packaging/node26-dependent/pins-windows-267.json) used for the device tests above. The [macOS CI build](packaging/node26-dependent/pins.json) has a different CLI hash and uses the same Node.js runtime and signed iPhoneOS renderer.
 
 The VM timed out while refreshing the online model catalog. The model picker still opened. We did not test provider sign-in, live model responses, or a physical iPhone.
 
@@ -96,7 +96,6 @@ Rootless installs under `/var/jb`. RootHide installs under the active bootstrap 
 
 - [Optional iOS bridges](docs/IOS_BRIDGES.md) and [root service](docs/ROOT_SERVICE.md)
 - [Runtime design](docs/NODE26_EXTERNAL_RUNTIME.md) and [architecture](docs/ARCHITECTURE.md)
-- [Earlier Node 22 release](https://github.com/Justintunsday/opencode-ios/releases/tag/v2.2.5-ios.5) with the line-based interface
 
 ## Credits and licensing
 
