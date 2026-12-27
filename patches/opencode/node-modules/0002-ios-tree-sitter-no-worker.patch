@@ -5,9 +5,9 @@
 # fallback; only background tree-sitter syntax highlighting is unavailable.
 # Applied to the published @opentui/core 0.9.9 dependency (node26 variant).
 
-diff --git a/node_modules/@opentui/core/chunk-node-abxnsvep.js b/node_modules/@opentui/core/chunk-node-abxnsvep.js
---- a/node_modules/@opentui/core/chunk-node-abxnsvep.js
-+++ b/node_modules/@opentui/core/chunk-node-abxnsvep.js
+diff --git a/node_modules/@opentui/core/chunk-node-v51srna3.js b/node_modules/@opentui/core/chunk-node-v51srna3.js
+--- a/node_modules/@opentui/core/chunk-node-v51srna3.js
++++ b/node_modules/@opentui/core/chunk-node-v51srna3.js
 @@ -4535,6 +4535,8 @@
      }
    }
@@ -27,9 +27,9 @@ diff --git a/node_modules/@opentui/core/chunk-node-abxnsvep.js b/node_modules/@o
      if (this.destroyPromise) {
        throw new Error("Cannot initialize while client is being destroyed");
      }
-diff --git a/node_modules/@opentui/core/chunk-bun-qkerj9a2.js b/node_modules/@opentui/core/chunk-bun-qkerj9a2.js
---- a/node_modules/@opentui/core/chunk-bun-qkerj9a2.js
-+++ b/node_modules/@opentui/core/chunk-bun-qkerj9a2.js
+diff --git a/node_modules/@opentui/core/chunk-bun-wrmbm557.js b/node_modules/@opentui/core/chunk-bun-wrmbm557.js
+--- a/node_modules/@opentui/core/chunk-bun-wrmbm557.js
++++ b/node_modules/@opentui/core/chunk-bun-wrmbm557.js
 @@ -4536,6 +4536,8 @@
      }
    }

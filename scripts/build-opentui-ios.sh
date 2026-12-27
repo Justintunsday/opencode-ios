@@ -31,7 +31,7 @@ DIST="$(absolute_path "${OPENTUI_DIST:-$ROOT/dist/opentui-ios-renderer}")"
 IOS_SDK="${IOS_SDK_PATH:-}"
 
 OPENTUI_REPO="${OPENTUI_REPO:-https://github.com/anomalyco/opentui.git}"
-OPENTUI_REF="${OPENTUI_REF:-v0.9.9}"
+OPENTUI_REF="${OPENTUI_REF:-v0.9.18}"
 OPENTUI_COMMIT="${OPENTUI_COMMIT:-c93d6f5a57c6d206399d2506aa7e05153b88ffd5}"
 
 ZIG_VERSION="0.17.1"

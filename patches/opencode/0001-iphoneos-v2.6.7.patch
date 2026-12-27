@@ -1,0 +1,2414 @@
+diff --git a/package.json b/package.json
+index 5386b8f..4d86606 100644
+--- a/package.json
++++ b/package.json
+@@ -107,6 +107,7 @@
+     }
+   },
+   "devDependencies": {
++    "undici-ios-legacy": "npm:undici@6.29.1",
+     "@anomaly/tear": "catalog:",
+     "@ast-grep/cli": "0.44.0",
+     "@hona/strobe": "catalog:",
+@@ -156,6 +157,7 @@
+     "solid-js": "catalog:"
+   },
+   "patchedDependencies": {
++    "@effect/sql-sqlite-node@4.1.0": "patches/@effect%2Fsql-sqlite-node@4.1.0.patch",
+     "@ai-sdk/openai-compatible@2.0.41": "patches/@ai-sdk%2Fopenai-compatible@2.0.41.patch",
+     "@npmcli/agent@4.0.2": "patches/@npmcli%2Fagent@4.0.2.patch",
+     "@silvia-odwyer/photon-node@0.3.4": "patches/@silvia-odwyer%2Fphoton-node@0.3.4.patch",
+diff --git a/packages/cli/script/build-node.ts b/packages/cli/script/build-node.ts
+index 821cbc1..abfc467 100644
+--- a/packages/cli/script/build-node.ts
++++ b/packages/cli/script/build-node.ts
+@@ -40,6 +40,11 @@ const allTargets = [
+   nodeTarget("linux", "arm64"),
+   nodeTarget("linux", "x64"),
+   nodeTarget("darwin", "arm64"),
++  // iPhoneOS: same Vite/Node code path as Darwin ARM64, but the asset collector
++  // drops every native desktop payload and the prelude is the non-SEA iOS one.
++  // Bundle-only builds have no host Node for this target, so upstream's own host
++  // smoke is skipped and the workflow runs the stock-host smoke matrix instead.
++  nodeTarget("ios", "arm64"),
+   nodeTarget("win32", "arm64"),
+   nodeTarget("win32", "x64"),
+ ]
+diff --git a/packages/cli/script/node-assets.ts b/packages/cli/script/node-assets.ts
+index e8ccd7f..6087a33 100644
+--- a/packages/cli/script/node-assets.ts
++++ b/packages/cli/script/node-assets.ts
+@@ -20,6 +20,7 @@ export type NodeAsset = {
+ }
+ 
+ export async function collectNodeAssets(target: NodeTarget) {
++  if (target.ios) return collectIosNodeAssets()
+   const opencodePty = await resolveOpencodePty({
+     platform: target.platform,
+     arch: target.arch,
+@@ -59,6 +60,52 @@ export async function collectNodeAssets(target: NodeTarget) {
+   return unique
+ }
+ 
++// iPhoneOS has no prebuilt Node native addons (@lydell/node-pty-*, @parcel/watcher-*,
++// @ff-labs/fff-*, ffi-rs), no persistent-PTY binary, and the shipped runtime is
++// compiled with WebAssembly disabled. Stage only the platform-independent payloads
++// the CLI can use: attention sounds, the photon wasm artifact (optional - it is
++// kept for a future runtime with WebAssembly, image processing degrades without it)
++// and the OpenTUI tree-sitter JS/wasm payloads. Native desktop binaries are
++// intentionally omitted so the artifact never ships a macOS dylib/addon that
++// cannot load on iOS.
++async function collectIosNodeAssets() {
++  // Phase D (node26 variant): the OpenTUI iPhoneOS renderer is a prebuilt dylib supplied by
++  // the build workflow (opentui-ios-renderer artifact) under OPENCODE_OPENTUI_IOS_DYLIB.
++  // When present, collect the ios native asset too, keyed @opentui/core-ios-arm64; the iOS
++  // prelude points OTUI_ASSET_ROOT at the staged assets dir, so the FFI loader resolves it
++  // from there. Node 22/18 builds do not set the variable, keeping their asset set unchanged.
++  const opentuiIosDylib = process.env.OPENCODE_OPENTUI_IOS_DYLIB
++  const node26 = process.env.OPENCODE_IOS_NODE26 === "1"
++  if (node26 && !opentuiIosDylib)
++    throw new Error("OPENCODE_IOS_NODE26=1 requires OPENCODE_OPENTUI_IOS_DYLIB (libopentui.dylib)")
++  const parserAssets = getNodeAssets(
++    node26 ? { platform: "ios", arch: "arm64" } : { platform: "darwin", arch: "arm64" },
++  ).filter((asset) => !asset.key.endsWith(".dylib") || asset.key === "@opentui/core-ios-arm64/libopentui.dylib")
++  // Node 18 fallback: the shipped Node 18 runtime has no node:sqlite, so the bundle maps it to a
++  // sql.js-backed shim (vite.node.config.ts) that needs its JS glue + WebAssembly module staged
++  // as real files next to the bundle.
++  const node18 = process.env.OPENCODE_IOS_NODE18 === "1"
++  const sqljs = process.env.OPENCODE_NODE18_SQLJS_DIR
++  if (node18 && !sqljs) throw new Error("OPENCODE_IOS_NODE18=1 requires OPENCODE_NODE18_SQLJS_DIR")
++  const assets: NodeAsset[] = [
++    ...parserAssets,
++    { key: photonWasmAsset, source: fileURLToPath(import.meta.resolve(photonWasmAsset)) },
++    ...attentionSoundAssets.map((key) => ({
++      key,
++      source: path.resolve(dir, "../ui/src/assets/audio", path.basename(key)),
++    })),
++    ...(node18 && sqljs
++      ? [
++          { key: "node18-sqlite/sql-wasm.js", source: path.join(sqljs, "sql-wasm.js") },
++          { key: "node18-sqlite/sql-wasm.wasm", source: path.join(sqljs, "sql-wasm.wasm") },
++        ]
++      : []),
++  ]
++  const unique = [...new Map(assets.map((asset) => [asset.key, asset])).values()]
++  await Promise.all(unique.map((asset) => stat(asset.source)))
++  return unique
++}
++
+ export async function hashNodeAssets(assets: readonly NodeAsset[]) {
+   const hash = createHash("sha256")
+   for (const asset of assets.toSorted((left, right) => left.key.localeCompare(right.key))) {
+diff --git a/packages/cli/src/commands/handlers/default.ts b/packages/cli/src/commands/handlers/default.ts
+index 2e66a10..4e7a664 100644
+--- a/packages/cli/src/commands/handlers/default.ts
++++ b/packages/cli/src/commands/handlers/default.ts
+@@ -3,7 +3,7 @@ import { Global } from "@opencode/util/global"
+ import { Commands } from "../commands"
+ import { Runtime } from "../../framework/runtime"
+ import { Config } from "../../config"
+-import { Context, Effect, FileSystem, Option, Queue, Schedule, Semaphore } from "effect"
++import { Cause, Scope, Context, Effect, FileSystem, Option, Queue, Schedule, Semaphore } from "effect"
+ import { CliError } from "effect/cli"
+ import { ServerConnection } from "../../services/server-connection"
+ import { ServiceConfig } from "../../services/service-config"
+@@ -16,6 +16,14 @@ import { Service } from "@opencode/client/effect/service"
+ import { OpenCode } from "@opencode/client/promise"
+ import { findSession } from "../../session-target"
+ import { errorMessage } from "../../util/error"
++import {
++  hasNodeFFI,
++  isInteractiveTTY,
++  isIOS,
++  isTUIRendererUnavailable,
++  reportInteractiveTTYRequired,
++  reportTUIUnavailable,
++} from "../../util/ios"
+ 
+ export default Runtime.handler(Commands, (input) =>
+   Effect.gen(function* () {
+@@ -35,6 +43,53 @@ export default Runtime.handler(Commands, (input) =>
+         })
+       process.chdir(requestedDirectory)
+     }
++    // iPhoneOS can start the real OpenTUI TUI only when the runtime provides node:ffi (the
++    // FFI-enabled Node 26 iPhoneOS runtime; the renderer dylib is shipped in the CLI assets).
++    // Without FFI (Node 22 runtime, or a Node 26 build without FFI) keep the pure-JS line REPL in
++    // a terminal, and explain the supported headless interface for scripts/pipes.
++    if (isIOS() && !isInteractiveTTY()) {
++      yield* Effect.sync(reportInteractiveTTYRequired)
++      return
++    }
++    if (isIOS() && process.env.TERM === "dumb") {
++      yield* Effect.sync(() => reportInteractiveTTYRequired("TERM=dumb does not support the full-screen interface."))
++      return
++    }
++    const iosTuiFFIAvailable = yield* Effect.promise(() => hasNodeFFI())
++    if (isIOS() && !iosTuiFFIAvailable) {
++      // Resolve a fresh connection per turn (a dead/poisoned client from a failed turn must not
++      // break the next one), like a separate `opencode run` process per prompt.
++      const context = yield* Effect.context<
++        FileSystem.FileSystem | Global.Service | Npm.Service | Updater.Service | Config.Service | Scope.Scope
++      >()
++      const runPromise = Effect.runPromiseWith(context)
++      const { runIOSRepl } = yield* Effect.promise(() => import("../../ios-repl"))
++      yield* Effect.promise(() =>
++        runIOSRepl({
++          resolveServer: () =>
++            runPromise(
++              ServerConnection.resolve({
++                server: requestedServer,
++                standalone: input.standalone,
++                mismatch: "replace",
++                onStart: (reason) =>
++                  process.stderr.write(
++                    reason === "version-mismatch"
++                      ? "Restarting background server (version mismatch)...\n"
++                      : "Starting background server...\n",
++                  ),
++              }),
++            ),
++          input: {
++            continue: input.continue,
++            session: Option.getOrUndefined(input.session),
++            auto: input.auto || input.yolo || input.dangerouslySkipPermissions,
++            prompt: Option.getOrUndefined(input.prompt),
++          },
++        }),
++      )
++      return
++    }
+     const preflight = UpdatePreflight.make()
+     yield* Effect.addFinalizer(() => Effect.promise(() => preflight.close()))
+     const serviceStarts = yield* Queue.unbounded<{
+@@ -173,6 +228,15 @@ export default Runtime.handler(Commands, (input) =>
+                 : Effect.logInfo(message, tags)
+         runFork(effect)
+       },
+-    }).pipe(Effect.provide(LayerNode.compile(Global.node)))
++    }).pipe(
++      Effect.provide(LayerNode.compile(Global.node)),
++      // Defensive: if a future path reaches renderer initialization on iOS, degrade to the
++      // same guidance instead of a native renderer stack trace.
++      Effect.catchCause((cause) =>
++        isTUIRendererUnavailable(Cause.pretty(cause))
++          ? Effect.sync(reportTUIUnavailable)
++          : Effect.failCause(cause),
++      ),
++    )
+   }),
+ )
+diff --git a/packages/cli/src/commands/handlers/mini.ts b/packages/cli/src/commands/handlers/mini.ts
+index 6bcc6f5..8ed16b9 100644
+--- a/packages/cli/src/commands/handlers/mini.ts
++++ b/packages/cli/src/commands/handlers/mini.ts
+@@ -1,13 +1,55 @@
+-import { Context, Effect, FileSystem, Option } from "effect"
++import { Context, Cause, Effect, FileSystem, Option, Scope } from "effect"
+ import { Commands } from "../commands"
+ import { Runtime } from "../../framework/runtime"
+ import { ServerConnection } from "../../services/server-connection"
++import { Updater } from "../../services/updater"
+ import { Config } from "../../config"
+-import { resolve } from "@opencode/tui/config"
+ import { Global } from "@opencode/util/global"
++import { Npm } from "@opencode/util/npm"
++import {
++      hasNodeFFI,
++      isInteractiveTTY,
++      isIOS,
++      isTUIRendererUnavailable,
++      reportTUIUnavailable,
++      reportInteractiveTTYRequired,
++    } from "../../util/ios"
+ 
+ export default Runtime.handler(Commands.commands.mini, (input) =>
+   Effect.gen(function* () {
++    // `opencode mini` is an OpenTUI frontend too; on iPhoneOS it can run only when the runtime
++    // provides node:ffi (FFI-enabled Node 26 runtime). Otherwise keep the pure-JS line REPL in a
++    // terminal, or explain the supported interface for scripts/pipes.
++    if (isIOS() && !isInteractiveTTY()) {
++      yield* Effect.sync(reportInteractiveTTYRequired)
++      return
++    }
++    if (isIOS() && process.env.TERM === "dumb") {
++      yield* Effect.sync(() => reportInteractiveTTYRequired("TERM=dumb does not support the full-screen interface."))
++      return
++    }
++    const iosTuiFFIAvailable = yield* Effect.promise(() => hasNodeFFI())
++    if (isIOS() && !iosTuiFFIAvailable) {
++      // Fresh connection per turn (see handlers/default.ts).
++      const context = yield* Effect.context<
++        FileSystem.FileSystem | Global.Service | Npm.Service | Updater.Service | Config.Service | Scope.Scope
++      >()
++      const runPromise = Effect.runPromiseWith(context)
++      const { runIOSRepl } = yield* Effect.promise(() => import("../../ios-repl"))
++      yield* Effect.promise(() =>
++        runIOSRepl({
++          resolveServer: () => runPromise(ServerConnection.resolve({ mismatch: "replace" })),
++          input: {
++            model: Option.getOrUndefined(input.model),
++            agent: Option.getOrUndefined(input.agent),
++            continue: input.continue,
++            session: Option.getOrUndefined(input.session),
++            prompt: Option.getOrUndefined(input.prompt),
++          },
++        }),
++      )
++      return
++    }
+     const { runMini, validateMiniTerminal } = yield* Effect.promise(() => import("../../mini"))
+     yield* Effect.promise(async () => validateMiniTerminal())
+     const server = yield* ServerConnection.resolve({
+@@ -15,6 +57,7 @@ export default Runtime.handler(Commands.commands.mini, (input) =>
+     })
+     const config = yield* Config.Service
+     const global = yield* Global.Service
++    const { resolve } = yield* Effect.promise(() => import("@opencode/tui/config"))
+     const resolved = resolve(yield* config.get(), { terminalSuspend: process.platform !== "win32" })
+     const fileSystem = yield* FileSystem.FileSystem
+     const runServicePromise = Effect.runPromiseWith(Context.make(FileSystem.FileSystem, fileSystem))
+@@ -40,6 +83,13 @@ export default Runtime.handler(Commands.commands.mini, (input) =>
+         },
+         paths: { home: global.home, state: global.state, log: global.log },
+       }),
++    ).pipe(
++      // Defensive: renderer initialization failures on iOS degrade to the same guidance.
++      Effect.catchCause((cause) =>
++        isTUIRendererUnavailable(Cause.pretty(cause))
++          ? Effect.sync(reportTUIUnavailable)
++          : Effect.failCause(cause),
++      ),
+     )
+   }),
+ )
+diff --git a/packages/cli/src/ios-repl.ts b/packages/cli/src/ios-repl.ts
+new file mode 100644
+index 0000000..4fed3c6
+--- /dev/null
++++ b/packages/cli/src/ios-repl.ts
+@@ -0,0 +1,255 @@
++// Pure-JS line REPL used on iPhoneOS, where the OpenTUI renderer cannot load (see util/ios.ts).
++// It deliberately avoids @opencode/tui and any native rendering code: a node:readline loop feeds
++// each line through the same non-interactive run pipeline that headless `opencode run` uses, so
++// streaming text, tool activity, permission/question auto-handling and Ctrl-C interruption behave
++// like `opencode run`. Ctrl-C aborts the active turn without closing the line prompt.
++import { createInterface } from "node:readline"
++import { runNonInteractive } from "./run/run"
++import type { ServerConnection } from "./services/server-connection"
++
++export type ReplInput = {
++  readonly model?: string
++  readonly agent?: string
++  readonly continue?: boolean
++  readonly session?: string
++  readonly thinking?: boolean
++  readonly auto?: boolean
++  readonly prompt?: string
++}
++
++export type ReplOptions = {
++  // Resolves a (re)connection for one turn. Called once per turn/attempt so every turn behaves
++  // like a fresh `opencode run` process: with --standalone this starts a private server per turn;
++  // with the managed service it re-discovers/reconnects (and restarts a dead service).
++  readonly resolveServer: () => Promise<ServerConnection.Resolved>
++  readonly input: ReplInput
++}
++
++const HELP = `commands:
++  /help   show this help
++  /new    start a new session on the next prompt
++  /exit   quit (Ctrl-D also quits)
++  Ctrl-C  cancel the running turn (does not quit)`
++
++const TRANSPORT_ERROR =
++  /transport|fetch failed|terminated|socket|ECONNRESET|ECONNREFUSED|EPIPE|other side closed|network/i
++
++const MAX_ATTEMPTS = 3
++const RETRY_DELAY_MS = 1_000
++// One small warm-up after the first private server resolves: device reports show turn 1 is the
++// flakiest (the freshly spawned server may still be settling when the first prompt arrives).
++const FIRST_TURN_WARMUP_MS = 300
++
++export async function runIOSRepl(options: ReplOptions) {
++  const { input } = options
++  const resolveServer = options.resolveServer
++  const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY)
++  const rl = createInterface({
++    input: process.stdin,
++    output: process.stdout,
++    prompt: interactive ? "> " : "",
++    terminal: interactive,
++    historySize: 200,
++  })
++
++  let continueSession = input.continue ?? false
++  let session = input.session
++  let finished = false
++  let busy = false
++  let eof = false
++  let resolveDone: (() => void) | undefined
++  let warmed = false
++  const pending: string[] = []
++  let turnAbort: AbortController | undefined
++
++  const write = (text: string) => process.stdout.write(text.endsWith("\n") ? text : text + "\n")
++  // With piped stdio readline does not render the prompt itself; write one so scripts can see it.
++  const showPrompt = () => {
++    if (!interactive) process.stdout.write("> ")
++    rl.prompt()
++  }
++  const settle = () => {
++    if (finished) return
++    finished = true
++    process.exitCode = 0
++    resolveDone?.()
++  }
++  // Piped input reaches EOF immediately; keep the loop alive until queued lines and the running
++  // turn are done, then exit cleanly (an interactive terminal keeps reading until Ctrl-D//exit).
++  const maybeFinish = () => {
++    if (!eof || busy || pending.length > 0) return
++    settle()
++  }
++  const finish = () => {
++    rl.close()
++    settle()
++  }
++  // After handling a line: keep prompting interactively, or settle once piped input is exhausted.
++  // Queued lines are drained even after EOF so scripted `/cmd` sequences all execute.
++  const respond = (): void => {
++    if (!eof) return showPrompt()
++    if (pending.length > 0) return drain()
++    maybeFinish()
++  }
++
++  const runTurn = async (line: string) => {
++    busy = true
++    const controller = new AbortController()
++    turnAbort = controller
++    rl.pause()
++    let attempt = 0
++    while (!finished && !controller.signal.aborted && attempt < MAX_ATTEMPTS) {
++      attempt++
++      let server: ServerConnection.Resolved | undefined
++      let error: string | undefined
++      let resolved = false
++      // The run pipeline reports in-turn session errors (provider/transport) to stderr instead of
++      // throwing; capture that output so transport-class failures can be retried.
++      const captured: string[] = []
++      const stderrWrite = process.stderr.write
++      process.stderr.write = ((chunk: unknown, ...rest: unknown[]) => {
++        captured.push(String(chunk))
++        return (stderrWrite as (...args: unknown[]) => boolean).call(process.stderr, chunk, ...rest)
++      }) as typeof process.stderr.write
++      try {
++        // Fresh connection per turn/attempt: exactly like a separate `opencode run` process.
++        server = await resolveServer()
++        resolved = true
++        if (!warmed) {
++          warmed = true
++          await new Promise((resolve) => setTimeout(resolve, FIRST_TURN_WARMUP_MS))
++        }
++        process.exitCode = 0
++        await runNonInteractive(
++          {
++            server,
++            skipStdin: true,
++            message: line.split(/\s+/).filter(Boolean),
++            continue: continueSession,
++            session: continueSession ? undefined : (session ?? input.session),
++            fork: false,
++            model: input.model,
++            agent: input.agent,
++            format: "default",
++            file: [],
++            thinking: input.thinking ?? false,
++            auto: input.auto ?? false,
++          },
++          controller.signal,
++          (message) => (error = message),
++        )
++      } catch (failure) {
++        error = failure instanceof Error ? failure.message : String(failure)
++      } finally {
++        process.stderr.write = stderrWrite
++      }
++      const output = captured.join("")
++      const transport = !error && TRANSPORT_ERROR.test(output)
++      const interrupted = controller.signal.aborted || /interrupted|aborted/i.test(output)
++      const failed = interrupted || Boolean(error) || transport || process.exitCode === 1
++      // Owned standalone servers are disposed after the turn; managed services are not ours to stop.
++      ;(server?.endpoint as { close?: () => void } | undefined)?.close?.()
++      process.exitCode = 0
++      if (!failed) {
++        continueSession = true
++        session = undefined
++        break
++      }
++      const retryable = !resolved || Boolean(error && TRANSPORT_ERROR.test(error)) || transport
++      if (attempt < MAX_ATTEMPTS && retryable && !interrupted) {
++        const lines = ((error ?? "") || output)
++          .replace(/\u001b\[[0-9;]*m/g, "")
++          .split("\n")
++          .map((value) => value.trim())
++          .filter(Boolean)
++        const reason =
++          lines.find((value) => TRANSPORT_ERROR.test(value)) ??
++          lines.find((value) => /error|failed/i.test(value)) ??
++          lines[0] ??
++          "connection failed"
++        write(`Transport error: ${reason.slice(0, 200)}`)
++        write(`Retrying turn with a fresh server connection...`)
++        await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
++        continue
++      }
++      // The pipeline already printed session/provider errors to stderr; only surface setup failures.
++      if (!resolved && error) write(`Error: ${error.split("\n")[0]}`)
++      break
++    }
++    process.exitCode = 0
++    turnAbort = undefined
++    busy = false
++    rl.resume()
++    if (eof && pending.length === 0) return maybeFinish()
++    drain()
++  }
++
++  const processLine = (line: string): void => {
++    if (finished) return
++    if (line === "/exit" || line === "/quit") return finish()
++    if (line === "/help") {
++      write(HELP)
++      return respond()
++    }
++    if (line === "/new") {
++      continueSession = false
++      session = undefined
++      write("Starting a new session on the next prompt.")
++      return respond()
++    }
++    if (line.startsWith("/")) {
++      write(`Unknown command: ${line}`)
++      write(HELP)
++      return respond()
++    }
++    void runTurn(line)
++  }
++
++  // Lines typed while a turn runs (or piped input arriving ahead of the loop) are queued, not lost.
++  const drain = (): void => {
++    if (finished) return
++    const next = pending.shift()
++    if (next !== undefined) return processLine(next)
++    respond()
++  }
++
++  write(`opencode iOS line REPL (full TUI/OpenTUI unavailable on iPhoneOS).`)
++  write(`Type a prompt and press Enter. /help for commands, /exit or Ctrl-D to quit.`)
++  showPrompt()
++
++  rl.on("line", (raw) => {
++    if (finished) return
++    const line = raw.trim()
++    if (!line) {
++      if (!busy) respond()
++      return
++    }
++    if (busy) {
++      pending.push(line)
++      return
++    }
++    processLine(line)
++  })
++
++  rl.on("SIGINT", () => {
++    if (finished) return
++    if (turnAbort) {
++      turnAbort.abort()
++      return
++    }
++    process.stdout.write("\n")
++    write("(Ctrl-C cancels a running turn; /exit or Ctrl-D quits)")
++    respond()
++  })
++
++  const initial = input.prompt?.trim()
++  if (initial) processLine(initial)
++
++  await new Promise<void>((resolve) => {
++    resolveDone = resolve
++    rl.on("close", () => {
++      eof = true
++      maybeFinish()
++    })
++  })
++}
+diff --git a/packages/cli/src/node/target.ts b/packages/cli/src/node/target.ts
+index f753ebf..2b274df 100644
+--- a/packages/cli/src/node/target.ts
++++ b/packages/cli/src/node/target.ts
+@@ -1,4 +1,4 @@
+-const platforms = ["darwin", "linux", "win32"] as const
++const platforms = ["darwin", "linux", "win32", "ios"] as const
+ 
+ export type NodeTarget = ReturnType<typeof nodeTarget>
+ 
+@@ -18,6 +18,7 @@ export function nodeTarget(platform: string, arch: string) {
+ 
+   return {
+     platform: targetPlatform,
++    ios: targetPlatform === "ios",
+     arch: targetArch,
+     nodePtyPackage,
+     nodePtyEntryAsset: `${nodePtyPackage}/lib/index.js`,
+diff --git a/packages/cli/src/run/run.ts b/packages/cli/src/run/run.ts
+index b36335f..7651c20 100644
+--- a/packages/cli/src/run/run.ts
++++ b/packages/cli/src/run/run.ts
+@@ -17,6 +17,7 @@ import { errorMessage } from "../util/error"
+ export type RunCommandInput = {
+   server: ServerConnection.Resolved
+   message: string[]
++  skipStdin?: boolean
+   continue?: boolean
+   session?: string
+   fork?: boolean
+@@ -52,11 +53,15 @@ const ATTACH_FILE_MAX_BYTES = 10 * 1024 * 1024
+ const PIPED_INPUT_GRACE_MS = 1000
+ 
+ /** `signal` aborts on SIGINT or SIGTERM; the run then cancels its Session and background jobs and returns. */
+-export function runNonInteractive(input: RunCommandInput, signal: AbortSignal) {
+-  return run(input, signal).catch((error) => reportRunError(input, errorMessage(error)))
++export function runNonInteractive(input: RunCommandInput, signal: AbortSignal, onError?: (message: string) => void) {
++  return run(input, signal, onError).catch((error) => {
++    const message = errorMessage(error)
++    onError?.(message)
++    reportRunError(input, message)
++  })
+ }
+ 
+-async function run(input: RunCommandInput, signal: AbortSignal) {
++async function run(input: RunCommandInput, signal: AbortSignal, onError?: (message: string) => void) {
+   if (input.fork && !input.continue && !input.session) fail("--fork requires --continue or --session")
+   if (input.worktree !== undefined && (input.continue || input.session))
+     fail("--worktree starts a new session and cannot be combined with --continue or --session")
+@@ -74,10 +79,10 @@ async function run(input: RunCommandInput, signal: AbortSignal) {
+   if (!message?.trim()) fail("You must provide a message")
+   const files = await Promise.all(input.file.map((file) => prepareFile(file, directory)))
+   if (signal.aborted) return
+-  return execute(input, { directory, message, files }, input.server.endpoint, signal)
++  return execute(input, { directory, message, files }, input.server.endpoint, signal, onError)
+ }
+ 
+-async function execute(input: RunCommandInput, prepared: Prepared, endpoint: Endpoint, signal: AbortSignal) {
++async function execute(input: RunCommandInput, prepared: Prepared, endpoint: Endpoint, signal: AbortSignal, onError?: (message: string) => void) {
+   const client = OpenCode.make({
+     baseUrl: endpoint.url,
+     headers: Service.headers(endpoint),
+@@ -113,6 +118,7 @@ async function execute(input: RunCommandInput, prepared: Prepared, endpoint: End
+     },
+   }).catch((error) => {
+     if (!(error instanceof RunTargetError)) throw error
++    onError?.(error.message)
+     reportRunError(input, error.message, error.sessionID)
+     return undefined
+   })
+@@ -142,7 +148,11 @@ async function execute(input: RunCommandInput, prepared: Prepared, endpoint: End
+     signal,
+     renderTool: (part) => renderTool(part, target.location.directory),
+     renderToolError: (part) => renderToolError(part, target.location.directory),
+-  }).catch((error) => reportRunError(input, errorMessage(error), target.session.id))
++  }).catch((error) => {
++    const message = errorMessage(error)
++    onError?.(message)
++    reportRunError(input, message, target.session.id)
++  })
+ }
+ 
+ export function mergeInput(message: string | undefined, piped: string | undefined) {
+diff --git a/packages/cli/src/services/standalone.ts b/packages/cli/src/services/standalone.ts
+index 2e4cbc1..05c28eb 100644
+--- a/packages/cli/src/services/standalone.ts
++++ b/packages/cli/src/services/standalone.ts
+@@ -3,17 +3,32 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
+ import { Deferred, Effect, Schema, Stream } from "effect"
+ import { ChildProcess, ChildProcessSpawner } from "effect/process"
+ import { randomBytes } from "node:crypto"
++import { spawn, type ChildProcess as NodeChildProcess } from "node:child_process"
+ import { selfCommand } from "../util/process"
+ 
+ const Ready = Schema.Struct({ url: Schema.String })
+ const decodeReady = Schema.decodeUnknownPromise(Schema.fromJsonString(Ready))
++const READINESS_TIMEOUT_MS = 20_000
+ 
+ type Options = {
+   readonly command?: ReadonlyArray<string>
+ }
+ 
++type Endpoint = {
++  readonly url: string
++  readonly auth: { readonly type: "basic"; readonly username: string; readonly password: string }
++  readonly pid: number
++  readonly exited: Effect.Effect<number, Error>
++  // Ends the ownership lease (stdin) and the child; only set for servers this process owns.
++  readonly close?: () => void
++}
++
+ const startupDirectory = process.cwd()
+ 
++// Keep spawned standalone servers referenced so neither the child handle nor its stdin pipe can be
++// collected while the parent is still running (the server treats EOF on stdin as lease end).
++const running = new Set<NodeChildProcess>()
++
+ function command(password: string, options: Options) {
+   const [executable, ...args] = options.command ?? [...selfCommand(), "serve"]
+   if (!executable) throw new Error("Failed to resolve standalone server command")
+@@ -58,7 +73,107 @@ const makeEndpoint = Effect.fn("cli.standalone.endpoint")(
+   Effect.provide(LayerNode.compile(CrossSpawnSpawner.node)),
+ )
+ 
++// iPhoneOS / Node 18 fallback: the Effect ChildProcessSpawner + Stream readiness path does not
++// report readiness on the device runtime even though the same spawn/pipe pattern works with plain
++// node:child_process (device-reported "Standalone server exited before reporting readiness").
++// Spawn the child directly, read the first JSON stdout line and keep the stdin pipe open.
++function makeEndpointDirect(options: Options) {
++  return Effect.tryPromise({
++    try: () =>
++      new Promise<Endpoint>((resolve, reject) => {
++        const password = randomBytes(32).toString("base64url")
++        const [executable, ...args] = options.command ?? [...selfCommand(), "serve"]
++        if (!executable) throw new Error("Failed to resolve standalone server command")
++        const child = spawn(executable, [...args, "--stdio", "--port", "0"], {
++          cwd: startupDirectory,
++          env: { ...process.env, OPENCODE_PASSWORD: password },
++          stdio: ["pipe", "pipe", process.env.OPENCODE_PRINT_LOGS === "1" ? "inherit" : "ignore"],
++        })
++        running.add(child)
++        let settled = false
++        let buffered = ""
++        const settle = (error: Error | undefined, endpoint?: Endpoint) => {
++          if (settled) return
++          settled = true
++          clearTimeout(timer)
++          child.stdout?.removeListener("data", onData)
++          if (error) {
++            reject(error)
++            return
++          }
++          // Keep draining stdout so later server writes cannot hit EPIPE; leave stdin open as the
++          // server's ownership lease.
++          child.stdout?.resume()
++          resolve(endpoint!)
++        }
++        const onData = (chunk: Buffer | string) => {
++          buffered += chunk.toString()
++          let index = buffered.indexOf("\n")
++          while (index !== -1) {
++            const line = buffered.slice(0, index).trim()
++            buffered = buffered.slice(index + 1)
++            index = buffered.indexOf("\n")
++            if (!line) continue
++            try {
++              const parsed: unknown = JSON.parse(line)
++              if (parsed !== null && typeof parsed === "object" && typeof (parsed as { url?: unknown }).url === "string") {
++                const url = (parsed as { url: string }).url
++                settle(undefined, {
++                  url,
++                  auth: { type: "basic", username: "opencode", password },
++                  pid: child.pid ?? -1,
++                  exited,
++                  close: () => {
++                    try {
++                      child.stdin?.end()
++                    } catch {
++                      // already closed
++                    }
++                    child.kill("SIGTERM")
++                  },
++                })
++                return
++              }
++            } catch {
++              // Not the readiness line yet (bootstrap logging goes to stderr, but be tolerant).
++            }
++          }
++        }
++        const exited = Effect.callback<number, Error>((resume) => {
++          const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
++            running.delete(child)
++            if (signal) return resume(Effect.fail(new Error(`Standalone server exited by signal ${signal}`)))
++            resume(Effect.succeed(code ?? 0))
++          }
++          child.once("exit", onExit)
++          return Effect.sync(() => child.removeListener("exit", onExit))
++        })
++        const timer = setTimeout(() => {
++          child.kill("SIGTERM")
++          settle(new Error(`Standalone server did not report readiness within ${READINESS_TIMEOUT_MS}ms`))
++        }, READINESS_TIMEOUT_MS)
++        child.once("exit", (code, signal) => {
++          running.delete(child)
++          settle(
++            new Error(
++              `Standalone server exited before reporting readiness (code ${code ?? "none"}, signal ${signal ?? "none"})`,
++            ),
++          )
++        })
++        child.once("error", (error) => {
++          running.delete(child)
++          settle(new Error("Failed to start standalone server", { cause: error }))
++        })
++        child.stdout?.on("data", onData)
++      }),
++    catch: (error) => (error instanceof Error ? error : new Error(String(error))),
++  })
++}
++
+ export function start(options: Options = {}) {
++  // Device runtime: use the direct spawn path (see makeEndpointDirect). Host smoke sets
++  // OPENCODE_IOS=1 too, so the path is exercised on CI as well.
++  if ((process.platform as string) === "ios" || process.env.OPENCODE_IOS === "1") return makeEndpointDirect(options)
+   return makeEndpoint(options)
+ }
+ 
+diff --git a/packages/cli/src/util/ios.ts b/packages/cli/src/util/ios.ts
+new file mode 100644
+index 0000000..3de1522
+--- /dev/null
++++ b/packages/cli/src/util/ios.ts
+@@ -0,0 +1,81 @@
++// iPhoneOS can run OpenTUI's native renderer only when the runtime provides `node:ffi`
++// (OpenTUI's Node binding needs Node.js >= 26.4 with node:ffi): the FFI-enabled Node 26
++// iPhoneOS runtime plus the staged `libopentui.dylib` renderer asset. On the Node 22.9 runtime
++// (and any Node 26 build without FFI) `node:ffi` is absent, so the full TUI and `opencode mini`
++// cannot start: in a terminal the CLI falls back to a pure-JS line REPL (see ios-repl.ts), and
++// scripts/pipes use the normal headless commands. The handlers probe `hasNodeFFI()` and only
++// take the fallback when FFI is unavailable.
++export const TUI_UNAVAILABLE_MESSAGE = `Interactive TUI is not available on this iOS build.
++OpenTUI needs Node.js >= 26.4 with node:ffi (--experimental-ffi), which this iPhoneOS
++runtime (Node ${process.versions.node}) cannot provide, so the full TUI and \`opencode mini\`
++cannot start here. In a terminal, run \`opencode\` (or \`opencode mini\`) for the line REPL.
++Interactive mode requires a TTY (stdin and stdout). For scripts and pipes use the headless CLI:
++  opencode run "your prompt"        # one-shot agent turn
++  opencode run -c "your prompt"     # continue the last session
++  opencode run --standalone "..."   # private server (recommended)
++  opencode models | auth login | auth list | session list | debug paths
++Docs: /var/jb/usr/share/doc/opencode/KNOWN_LIMITATIONS.md`
++
++// Build-time marker for the node26 bundle static check in scripts/build-opencode-bundle.sh: it
++// must be present in the shipped bundle together with `hasNodeFFI`/`runIOSRepl`/`node:ffi`.
++export const IOS_TUI_FFI_GATE = "IOS_TUI_FFI_GATE"
++
++export function isIOS() {
++  return (process.platform as string) === "ios" || process.env.OPENCODE_IOS === "1"
++}
++
++// True only when the running iOS build/runtime provides node:ffi (FFI-enabled Node 26 runtime).
++// Lazy + guarded so the Node 22 bundle (which has no node:ffi) keeps the line-REPL fallback and
++// never fails at module link time. Uses createRequire instead of a static/dynamic `node:ffi`
++// import so bundlers never try to resolve it at build time.
++export async function hasNodeFFI(): Promise<boolean> {
++  if (!isIOS()) return false
++  try {
++    const { createRequire } = await import("node:module")
++    const require = createRequire(import.meta.url)
++    const ffi = require("node:ffi") as { dlopen?: unknown } | undefined
++    return typeof ffi?.dlopen === "function"
++  } catch {
++    return false
++  }
++}
++
++// The line REPL needs an interactive terminal. OPENCODE_IOS_REPL_ASSUME_TTY is a host-test hook
++// (CI exercises the REPL with piped stdio on non-iOS hosts).
++export function isInteractiveTTY() {
++  return Boolean(
++    (process.stdin.isTTY && process.stdout.isTTY) || process.env.OPENCODE_IOS_REPL_ASSUME_TTY === "1",
++  )
++}
++
++// A working renderer still requires interactive stdin and stdout.
++export function reportInteractiveTTYRequired(reason = "Interactive mode requires a TTY (stdin and stdout).") {
++  process.stderr.write(`${reason}
++For scripts and pipes use the headless CLI:
++  opencode run "your prompt"
++  opencode run --standalone "your prompt"
++  opencode models | auth list | session list | debug paths
++Docs: /var/jb/usr/share/doc/opencode/KNOWN_LIMITATIONS.md
++`)
++  process.exitCode = 1
++}
++
++// Defensive fallback for renderer initialization failures on iOS builds.
++export function isTUIRendererUnavailable(error: unknown) {
++  const text = String(error instanceof Error ? error.message : error)
++  return (
++    text.includes("Failed to initialize OpenTUI render library") ||
++    text.includes("Unsupported OpenTUI Node asset target") ||
++    // The iOS renderer asset is staged under the CLI assets dir; partial installs must degrade to
++    // the guidance instead of an OpenTUI stack trace.
++    text.includes("Missing OpenTUI asset") ||
++    text.includes("OpenTUI native library does not exist")
++  )
++}
++
++// Print the guidance to stderr and make the process exit 1 without a stack trace.
++// The CLI entry point exits with process.exitCode when a handler returns successfully.
++export function reportTUIUnavailable() {
++  process.stderr.write(TUI_UNAVAILABLE_MESSAGE + "\n")
++  process.exitCode = 1
++}
+diff --git a/packages/cli/src/util/process.ts b/packages/cli/src/util/process.ts
+index 4721a12..3ea3a25 100644
+--- a/packages/cli/src/util/process.ts
++++ b/packages/cli/src/util/process.ts
+@@ -18,10 +18,23 @@ function nodeFlags() {
+     if (
+       arg === "--experimental-ffi" ||
+       arg === "--use-system-ca" ||
++      // iPhoneOS ships Node 22.9 where node:sqlite requires this flag. Child
++      // server processes are spawned with process.execPath and must receive it
++      // too, otherwise the server exits with ERR_UNKNOWN_BUILTIN_MODULE on
++      // every command that starts it. Newer Node lines accept the flag.
++      arg === "--experimental-sqlite" ||
++      // iPhoneOS Node 22.9 v6 runtime: JIT/WebAssembly code memory toggling is
++      // process-wide, so background V8 threads race it and the process dies with
++      // SIGBUS unless the process is single-threaded. The launcher passes
++      // --single-threaded; child server processes must inherit it or they crash
++      // on the first optimized/wasm execution (device-reported).
++      arg === "--single-threaded" ||
+       arg === "--enable-source-maps" ||
+       arg === "--no-addons"
+     )
+       return [arg]
++    // The iOS launcher caps the V8 heap; child servers need the same cap.
++    if (arg.startsWith("--max-old-space-size=")) return [arg]
+     if (arg === "--no-warnings" || arg.startsWith("--disable-warning=")) return [arg]
+     return []
+   })
+diff --git a/packages/cli/vite.node.config.ts b/packages/cli/vite.node.config.ts
+index 7083038..2ffb4c5 100644
+--- a/packages/cli/vite.node.config.ts
++++ b/packages/cli/vite.node.config.ts
+@@ -27,7 +27,7 @@ function rawTextPlugin(modelsSnapshot?: string): Plugin {
+ /** The web UI archive's SEA asset key. The prelude leaves it in place, and the server reads it from SEA memory. */
+ export const appArchiveAsset = "app-archive.bin"
+ 
+-function appAssetsPlugin(): Plugin {
++function appAssetsPlugin(ios: boolean): Plugin {
+   return {
+     name: "opencode:app-assets",
+     resolveId(id) {
+@@ -35,6 +35,13 @@ function appAssetsPlugin(): Plugin {
+     },
+     load(id) {
+       if (id !== "\0virtual:opencode-app-assets") return
++      // iPhoneOS: no SEA and Node 22.9's node:sea exports neither getRawAsset nor
++      // getAssetKeys, so importing node:sea here would fail module linking. The
++      // archive is read from the installed assets directory instead.
++      if (ios)
++        return `import { readFileSync } from "node:fs"
++import path from "node:path"
++export default () => readFileSync(path.join(process.env.OPENCODE_NODE_ASSETS_DIR, ${JSON.stringify(appArchiveAsset)}))`
+       return `import { readFileSync } from "node:fs"
+ import path from "node:path"
+ import { getRawAsset, isSea } from "node:sea"
+@@ -106,6 +113,26 @@ ${code.slice(start)}`
+   }
+ }
+ 
++// Node 22.9 (the iPhoneOS runtime) stores the raw Content-Length header string in
++// ServerResponse._contentLength, so @effect/platform-node enabling
++// strictContentLength makes every response throw ERR_HTTP_CONTENT_LENGTH_MISMATCH
++// even when the lengths match (Node fixed the header/byte comparison in later
++// lines). The device runtime is pinned to 22.9, so the iOS build skips the flag;
++// the server still sets and validates Content-Length itself.
++function iosNodeHttpPlugin(): Plugin {
++  return {
++    name: "opencode:ios-node-http",
++    enforce: "pre",
++    transform(code, id) {
++      const file = id.replaceAll("\\", "/").split("?")[0]!
++      if (!file.endsWith("/@effect/platform-node/dist/NodeHttpServer.js")) return
++      const transformed = code.replace("nodeResponse.strictContentLength = true;", "")
++      if (transformed === code) this.error("Failed to disable strictContentLength for the Node 22.9 iOS runtime")
++      return transformed
++    },
++  }
++}
++
+ const resolve = {
+   alias: [
+     { find: /^solid-js\/store$/, replacement: "solid-js/store/dist/store.js" },
+@@ -125,7 +152,143 @@ const output = (entryFileNames: string, banner?: string) => ({
+   banner,
+ })
+ 
++// iPhoneOS prelude: no SEA, no module.registerHooks, no node:sea import and no
++// native addon paths. Node 22.9 (the shipped runtime) is missing all of those or
++// cannot dlopen macOS binaries, so the generated bundle must start with nothing
++// but stock Node builtins. Assets are read from a real directory; the launcher may
++// override the root with OPENCODE_NODE_ASSETS_DIR. Optional native features are
++// left unconfigured so the port's optional-native patches take the documented
++// graceful fallback instead of pointing at a payload that cannot load on iOS.
++function iosNodePrelude() {
++  return `#!/usr/bin/env -S node --experimental-sqlite --disable-warning=ExperimentalWarning
++// opencode-ios-prelude: non-SEA / Node 22.9-safe bootstrap for iPhoneOS
++import __cjs_mod__ from "node:module"
++import { fileURLToPath as __ocFileURLToPath } from "node:url"
++import __ocPath from "node:path"
++const __filename = import.meta.filename
++const __dirname = import.meta.dirname
++const require = __cjs_mod__.createRequire(import.meta.url)
++process.env.OPENCODE_PRELUDE = "opencode-ios-prelude-v1"
++process.env.OPENCODE_IOS_TUI_GATE = "IOS_TUI_FFI_GATE"
++const __ocAssetRoot =
++  process.env.OPENCODE_NODE_ASSETS_DIR ?? __ocFileURLToPath(new URL("./assets/", import.meta.url))
++process.env.OPENCODE_NODE_ASSETS_DIR = __ocAssetRoot
++process.env.OTUI_ASSET_ROOT = __ocAssetRoot
++if (!process.env.OPENCODE_IOS) process.env.OPENCODE_IOS = "1"
++// Rootless iOS has no POSIX tools in /bin: shells, git, rg and friends live under
++// the jailbreak prefix. Guarantee that prefix is on PATH (the launcher normally
++// sets it) before any tool lookup or child process runs.
++if (process.platform === "ios") {
++  const __ocIosPaths = ["/var/jb/bin", "/var/jb/usr/bin", "/var/jb/usr/sbin", "/var/jb/sbin"]
++  const __ocPathEntries = (process.env.PATH ?? "").split(":").filter(Boolean)
++  const __ocMissingPaths = __ocIosPaths.filter((dir) => !__ocPathEntries.includes(dir))
++  if (__ocMissingPaths.length > 0) process.env.PATH = [...__ocMissingPaths, ...__ocPathEntries].join(":")
++  // Do not depend on /tmp existing or being writable on the device: give the CLI a
++  // home-rooted scratch dir when the launcher did not provide TMPDIR.
++  if (!process.env.TMPDIR) process.env.TMPDIR = __ocPath.join(process.env.HOME ?? "/var/jb/var/mobile", ".cache", "opencode", "tmp")
++}`
++}
++
++// Node 18 iPhoneOS fallback prelude. The reference Node 18.20.4 iOS runtime has no
++// import.meta.filename/dirname, no global crypto, no iterator helpers and no WebAssembly-gated
++// node:sqlite; this prelude gives the bundle the small set of shims it needs (see
++// patches/opencode/0007-node18-ios-compat.patch and docs/OPENCODE_BUILD.md §13).
++function iosNode18Prelude() {
++  return `#!/usr/bin/env -S node --no-warnings
++// opencode-ios-node18-prelude: Node 18 compatible bootstrap for iPhoneOS
++import __cjs_mod__ from "node:module"
++import { fileURLToPath as __ocFileURLToPath } from "node:url"
++import __ocPath from "node:path"
++const __filename = __ocFileURLToPath(import.meta.url)
++const __dirname = __ocPath.dirname(__filename)
++const require = __cjs_mod__.createRequire(import.meta.url)
++process.env.OPENCODE_PRELUDE = "opencode-ios-node18-prelude-v1"
++const __ocAssetRoot =
++  process.env.OPENCODE_NODE_ASSETS_DIR ?? __ocFileURLToPath(new URL("./assets/", import.meta.url))
++process.env.OPENCODE_NODE_ASSETS_DIR = __ocAssetRoot
++process.env.OTUI_ASSET_ROOT = __ocAssetRoot
++if (!process.env.OPENCODE_IOS) process.env.OPENCODE_IOS = "1"
++// Rootless iOS has no POSIX tools in /bin: shells, git, rg and friends live under
++// the jailbreak prefix. Guarantee that prefix is on PATH before any tool lookup or
++// child process runs, and give the CLI a home-rooted scratch dir (no /tmp guarantee).
++if (process.platform === "ios") {
++  const __ocIosPaths = ["/var/jb/bin", "/var/jb/usr/bin", "/var/jb/usr/sbin", "/var/jb/sbin"]
++  const __ocPathEntries = (process.env.PATH ?? "").split(":").filter(Boolean)
++  const __ocMissingPaths = __ocIosPaths.filter((dir) => !__ocPathEntries.includes(dir))
++  if (__ocMissingPaths.length > 0) process.env.PATH = [...__ocMissingPaths, ...__ocPathEntries].join(":")
++  if (!process.env.TMPDIR) process.env.TMPDIR = __ocPath.join(process.env.HOME ?? "/var/jb/var/mobile", ".cache", "opencode", "tmp")
++}
++// Node 18 shipping-runtime capability shims (each guarded so newer runtimes are untouched).
++if (!globalThis.crypto) globalThis.crypto = require("node:crypto").webcrypto
++if (!Array.prototype.toSorted) Array.prototype.toSorted = function (compare) { return Array.from(this).sort(compare) }
++if (!Array.prototype.toReversed) Array.prototype.toReversed = function () { return Array.from(this).reverse() }
++if (!Array.prototype.toSpliced) Array.prototype.toSpliced = function (start, count, ...items) { const copy = Array.from(this); copy.splice(start, count, ...items); return copy }
++if (!Array.prototype.with) Array.prototype.with = function (index, value) { const copy = Array.from(this); copy[index] = value; return copy }
++if (!Array.prototype.findLast) Array.prototype.findLast = function (fn, thisArg) { for (let i = this.length - 1; i >= 0; i--) if (fn.call(thisArg, this[i], i, this)) return this[i] }
++if (!Array.prototype.findLastIndex) Array.prototype.findLastIndex = function (fn, thisArg) { for (let i = this.length - 1; i >= 0; i--) if (fn.call(thisArg, this[i], i, this)) return i; return -1 }
++if (!Object.groupBy) Object.groupBy = (items, keyFn) => { const out = Object.create(null); let i = 0; for (const item of items) { const key = keyFn(item, i++); (out[key] ??= []).push(item) } return out }
++if (!Map.groupBy) Map.groupBy = (items, keyFn) => { const out = new Map(); let i = 0; for (const item of items) { const key = keyFn(item, i++); const list = out.get(key); list ? list.push(item) : out.set(key, [item]) } return out }
++if (!Promise.withResolvers) Promise.withResolvers = () => { let resolve, reject; const promise = new Promise((res, rej) => { resolve = res; reject = rej }); return { promise, resolve, reject } }
++if (!Array.fromAsync) Array.fromAsync = async (items, mapFn) => { const out = []; let i = 0; for await (const item of items) out.push(mapFn ? await mapFn(item, i++) : item); return out }
++if (!String.prototype.isWellFormed) String.prototype.isWellFormed = function () { return !/[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?:[^\\uD800-\\uDBFF]|^)[\\uDC00-\\uDFFF]/.test(this) }
++if (!String.prototype.toWellFormed) String.prototype.toWellFormed = function () { return String(this).replace(/[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?:[^\\uD800-\\uDBFF]|^)[\\uDC00-\\uDFFF]/g, "\\uFFFD") }
++if (typeof AbortSignal !== "undefined" && !AbortSignal.any) AbortSignal.any = (signals) => { const controller = new AbortController(); for (const signal of signals) { if (signal.aborted) { controller.abort(signal.reason); break } signal.addEventListener("abort", () => controller.abort(signal.reason), { once: true }) } return controller.signal }`
++}
++
++// Node 18 fallback for the Node 22 `node:sqlite` module: inline the sql.js-backed shim
++// (src/opencode-ios/node18-sqlite-shim.mjs in the port repo, path passed by the build script)
++// as a virtual module so `import { DatabaseSync } from "node:sqlite"` resolves at build time.
++function iosNode18SqlitePlugin(): Plugin {
++  return {
++    name: "opencode:ios-node18-sqlite",
++    enforce: "pre",
++    resolveId(id) {
++      if (id === "node:sqlite") return "\0virtual:opencode-node18-sqlite"
++    },
++    load(id) {
++      if (id !== "\0virtual:opencode-node18-sqlite") return
++      const shim = process.env.OPENCODE_NODE18_SQLITE_SHIM
++      if (!shim) this.error("OPENCODE_IOS_NODE18=1 requires OPENCODE_NODE18_SQLITE_SHIM")
++      return readFile(shim, "utf8")
++    },
++  }
++}
++
++// Node 18 fallback for `node:inspector`: some iPhoneOS Node 18.20.4 fallback builds (e.g. the
++// device-proven community binary) are compiled without the inspector, so a *static* import of
++// node:inspector throws ERR_INSPECTOR_NOT_AVAILABLE at module link time. `packages/cli/src/
++// cpu-profile.ts` statically imports `Session` from it and is part of the startup graph (SIGPROF
++// CPU profiling is a diagnostic side feature). Map the module to a stub that keeps startup
++// working and fails cleanly if profiling is ever triggered. Only active for
++// OPENCODE_IOS_NODE18=1 builds; the Node 22 bundle is untouched.
++function iosNode18InspectorPlugin(): Plugin {
++  return {
++    name: "opencode:ios-node18-inspector",
++    enforce: "pre",
++    resolveId(id) {
++      if (id === "node:inspector") return "\0virtual:opencode-node18-inspector"
++    },
++    load(id) {
++      if (id !== "\0virtual:opencode-node18-inspector") return
++      return `const unavailable = () => new Error("CPU profiling is unavailable on this iOS runtime (node:inspector disabled)")
++export class Session {
++  connect() {
++    throw unavailable()
++  }
++  disconnect() {}
++  post(method, callback) {
++    const error = unavailable()
++    if (typeof callback === "function") return callback(error)
++    throw error
++  }
++}`
++    },
++  }
++}
++
+ function nodePrelude(input: NodeBuildInput) {
++  if (input.target.ios)
++    return process.env.OPENCODE_IOS_NODE18 === "1" ? iosNode18Prelude() : iosNodePrelude()
+   const nodePtySpawnHelper =
+     input.target.platform === "darwin"
+       ? `${input.target.nodePtyPackage}/prebuilds/darwin-${input.target.arch}/spawn-helper`
+@@ -260,10 +423,15 @@ export type NodeBuildInput = {
+ }
+ 
+ export function mainConfig(input: NodeBuildInput): UserConfig {
++  const node18 = process.env.OPENCODE_IOS_NODE18 === "1"
++  const legacyIos = input.target.ios && process.env.OPENCODE_IOS_NODE26 !== "1"
+   return defineConfig({
+     root: dir,
+     plugins: [
+-      appAssetsPlugin(),
++      appAssetsPlugin(input.target.ios),
++      ...(input.target.ios ? [iosNodeHttpPlugin()] : []),
++      ...(input.target.ios && node18 ? [iosNode18SqlitePlugin()] : []),
++      ...(input.target.ios && node18 ? [iosNode18InspectorPlugin()] : []),
+       rawTextPlugin(input.modelsSnapshot),
+       runtimeRequirePlugin(),
+       fffNodePlugin(),
+@@ -275,7 +443,14 @@ export function mainConfig(input: NodeBuildInput): UserConfig {
+         },
+       }),
+     ],
+-    resolve,
++    resolve: {
++      ...resolve,
++      alias: [
++        // OpenCode's TLS transport imports undici at startup. Version 8 needs newer Node APIs.
++        ...(legacyIos ? [{ find: "undici", replacement: "undici-ios-legacy" }] : []),
++        ...resolve.alias,
++      ],
++    },
+     esbuild: { jsx: "automatic" },
+     define: {
+       OPENCODE_VERSION: JSON.stringify(input.version),
+@@ -287,10 +462,20 @@ export function mainConfig(input: NodeBuildInput): UserConfig {
+       FFF_LIBC: input.target.platform === "linux" ? JSON.stringify("gnu") : "undefined",
+       "process.env.WS_NO_BUFFER_UTIL": JSON.stringify("1"),
+     },
+-    ssr: { noExternal: true },
++    // iPhoneOS: keep the photon wasm-bindgen module external. Inlining it into the
++    // single-file bundle makes Rollup evaluate its module body at startup, where it
++    // unconditionally reads photon_rs_bg.wasm and instantiates WebAssembly - but the
++    // shipped runtime is compiled with WebAssembly disabled, and the image pipeline
++    // already guards the import behind a runtime "is the wasm artifact available"
++    // check that is false on iOS. External keeps it a true lazy dynamic import.
++    ssr: input.target.ios
++      ? { noExternal: true, external: ["@silvia-odwyer/photon-node"] }
++      : { noExternal: true },
+     build: {
+       ssr: "src/node/index.ts",
+-      target: "node26",
++      // iPhoneOS runs Node 22.9 (or the Node 18 fallback variant); only emit syntax that
++      // the shipped runtime supports (the upstream Node target is 26).
++      target: input.target.ios ? (node18 ? "node18" : "node22") : "node26",
+       outDir: "dist-node",
+       emptyOutDir: false,
+       minify: true,
+diff --git a/packages/core/src/aisdk-native.ts b/packages/core/src/aisdk-native.ts
+index 128b34b..ebcbec0 100644
+--- a/packages/core/src/aisdk-native.ts
++++ b/packages/core/src/aisdk-native.ts
+@@ -39,7 +39,7 @@ function mergeRecord(
+   overlay: Readonly<Record<string, unknown>>,
+ ): Record<string, unknown> {
+   return Object.fromEntries(
+-    new Set([...Object.keys(base), ...Object.keys(overlay)]).values().map((key): [string, unknown] => {
++    [...new Set([...Object.keys(base), ...Object.keys(overlay)])].map((key): [string, unknown] => {
+       const left = base[key]
+       const right = overlay[key]
+       if (right === undefined) return [key, left]
+diff --git a/packages/core/src/automation/code.ts b/packages/core/src/automation/code.ts
+index d4abd84..f343cbb 100644
+--- a/packages/core/src/automation/code.ts
++++ b/packages/core/src/automation/code.ts
+@@ -181,7 +181,7 @@ function extensionActions(scanned: Result.Result.Success<ReturnType<typeof CodeM
+     if (
+       use.member === "write" ||
+       (use.member === "file" &&
+-        Iterator.from(use.resultMembers).some((member) => !bunFileReadMembers.has(member ?? "")))
++        [...use.resultMembers].some((member) => !bunFileReadMembers.has(member ?? "")))
+     )
+       actions.add("edit")
+     if (use.member === "file" || use.member === "Glob" || use.member === "write") actions.add("external_directory")
+diff --git a/packages/core/src/image/photon-wasm.node.ts b/packages/core/src/image/photon-wasm.node.ts
+index 6147408..24fc0e8 100644
+--- a/packages/core/src/image/photon-wasm.node.ts
++++ b/packages/core/src/image/photon-wasm.node.ts
+@@ -1,4 +1,15 @@
+ import { createRequire } from "node:module"
+ 
+-export default process.env.OPENCODE_PHOTON_WASM_PATH ??
+-  createRequire(import.meta.url).resolve("@silvia-odwyer/photon-node/photon_rs_bg.wasm")
++// iPhoneOS: the photon WebAssembly payload may be absent, and the runtime may be
++// built without WebAssembly support. Resolve the artifact defensively so importing
++// the image pipeline never throws at startup; `available` in
++// photon-normalize then reports false and image processing degrades with a clean
++// error instead of crashing the CLI.
++export default (() => {
++  if (process.env.OPENCODE_PHOTON_WASM_PATH) return process.env.OPENCODE_PHOTON_WASM_PATH
++  try {
++    return createRequire(import.meta.url).resolve("@silvia-odwyer/photon-node/photon_rs_bg.wasm")
++  } catch {
++    return ""
++  }
++})()
+diff --git a/packages/core/src/persistent-pty/binary.node.ts b/packages/core/src/persistent-pty/binary.node.ts
+index ef758ad..d2b341b 100644
+--- a/packages/core/src/persistent-pty/binary.node.ts
++++ b/packages/core/src/persistent-pty/binary.node.ts
+@@ -1,4 +1,6 @@
+-export const available = true
++// iPhoneOS: the @opencode/pty Rust daemon binary is not shipped for iOS, so the
++// server must not advertise the persistent-PTY capability to clients.
++export const available = String(process.platform) !== "ios"
+ 
+ export async function resolveBinary() {
+   return process.env.OPENCODE_PTY_BIN || "opencode-pty"
+diff --git a/packages/core/src/pty/pty.node.ts b/packages/core/src/pty/pty.node.ts
+index 9545edf..4115605 100644
+--- a/packages/core/src/pty/pty.node.ts
++++ b/packages/core/src/pty/pty.node.ts
+@@ -1,16 +1,27 @@
+ import { createRequire } from "node:module"
+-import { isSea } from "node:sea"
+ import type { spawn } from "@lydell/node-pty"
+ import type { Opts, Proc } from "./pty.js"
+ 
+ export type { Disp, Exit, Opts, Proc } from "./pty.js"
+ 
+-const pty = createRequire(import.meta.url)(process.env.OPENCODE_NODE_PTY_PATH ?? "@lydell/node-pty") as {
+-  spawn: typeof spawn
+-}
++// iPhoneOS: no prebuilt node-pty addon exists and the bundle must never crash at
++// startup just because an optional native dependency is missing. The require is
++// wrapped so module evaluation always succeeds; spawning a PTY then fails with a
++// descriptive error (the shell tool uses pipe-based child_process execution and
++// keeps working - see docs/OPENCODE_BUILD.md).
++const pty = (() => {
++  try {
++    return createRequire(import.meta.url)(process.env.OPENCODE_NODE_PTY_PATH ?? "@lydell/node-pty") as {
++      spawn: typeof spawn
++    }
++  } catch {
++    return undefined
++  }
++})()
+ 
+ function spawnPty(file: string, args: string[], opts: Opts): Proc {
+-  const proc = pty.spawn(file, args, process.platform === "win32" && isSea() ? { ...opts, useConptyDll: true } : opts)
++  if (!pty) throw new Error("node-pty is unavailable on this platform (iPhoneOS: no PTY addon)")
++  const proc = pty.spawn(file, args, opts)
+   return {
+     pid: proc.pid,
+     onData(listener) {
+diff --git a/packages/core/src/ripgrep/binary.ts b/packages/core/src/ripgrep/binary.ts
+index 548686f..11e8c09 100644
+--- a/packages/core/src/ripgrep/binary.ts
++++ b/packages/core/src/ripgrep/binary.ts
+@@ -126,6 +126,7 @@ export namespace RipgrepBinary {
+             (yield* fs.existsSafe("/lib/ld-musl-aarch64.so.1"))
+           const platformKey = `${process.arch}-${process.platform}${musl ? "-musl" : ""}` as keyof typeof PLATFORM
+           const config = PLATFORM[platformKey]
++          if (!config && String(process.platform) === "ios") throw new Error("Install ripgrep with apt install ripgrep on iOS")
+           if (!config) throw new Error(`unsupported platform for ripgrep: ${platformKey}`)
+ 
+           const filename = `ripgrep-${VERSION}-${config.platform}.${config.extension}`
+diff --git a/packages/core/src/shell/select.ts b/packages/core/src/shell/select.ts
+index 985a693..df97711 100644
+--- a/packages/core/src/shell/select.ts
++++ b/packages/core/src/shell/select.ts
+@@ -114,10 +114,29 @@ function win(options?: Options, bin?: string) {
+   )
+ }
+ 
++// Rootless jailbroken iOS has no /bin/sh, /bin/bash or /bin/zsh: shells come from
++// the Procursus/ElleKit prefix under /var/jb. Resolve them explicitly instead of
++// relying on PATH or on Node's hardcoded /bin/sh default, which does not exist on
++// the device (spawn fails with ENOENT before any command runs).
++const IOS_SHELLS = [
++  "/var/jb/bin/sh",
++  "/var/jb/usr/bin/sh",
++  "/var/jb/bin/bash",
++  "/var/jb/usr/bin/bash",
++  "/var/jb/bin/zsh",
++  "/var/jb/usr/bin/zsh",
++  "/bin/sh",
++  "/bin/bash",
++  "/bin/zsh",
++] as const
++
+ async function unix() {
+   const text = await readFile("/etc/shells", "utf8").catch(() => "")
+-  if (text) return Array.from(new Set(text.split("\n").filter((line) => line.trim() && !line.startsWith("#"))))
+-  return ["/bin/bash", "/bin/zsh", "/bin/sh"]
++  const shells = text
++    ? Array.from(new Set(text.split("\n").filter((line) => line.trim() && !line.startsWith("#"))))
++    : ["/bin/bash", "/bin/zsh", "/bin/sh"]
++  if (String(process.platform) !== "ios") return shells
++  return Array.from(new Set([...shells, ...IOS_SHELLS]))
+ }
+ 
+ function select(file: string | undefined, options?: Options, opts?: { compatible?: boolean }, bin?: string) {
+@@ -139,6 +158,13 @@ export function gitbash(options?: Options, bin?: string) {
+ }
+ 
+ function fallback(bin?: string) {
++  if (String(process.platform) === "ios") {
++    const shell = IOS_SHELLS.find((file) => stat(file)?.isFile())
++    if (shell) return shell
++    // Last resort: the launcher's PATH prefix must provide a shell; a bare path
++    // still produces a clear ENOENT instead of silently trying /bin/sh.
++    return "/var/jb/bin/sh"
++  }
+   if (process.platform === "darwin") return "/bin/zsh"
+   const bash = findExecutable("bash", bin)
+   if (bash) return bash
+diff --git a/packages/core/src/util/git-executable.ts b/packages/core/src/util/git-executable.ts
+index 1a9cf92..683c876 100644
+--- a/packages/core/src/util/git-executable.ts
++++ b/packages/core/src/util/git-executable.ts
+@@ -6,10 +6,7 @@ import { which } from "./which.js"
+ const darwinShim = "/usr/bin/git"
+ const xcodeSelectLink = "/var/db/xcode_select_link"
+ 
+-const defaultDeveloperDirs = [
+-  "/Applications/Xcode.app/Contents/Developer",
+-  "/Library/Developer/CommandLineTools",
+-]
++const defaultDeveloperDirs = ["/Applications/Xcode.app/Contents/Developer", "/Library/Developer/CommandLineTools"]
+ 
+ function readXcodeSelectLink(link: string) {
+   if (!existsSync(link)) return null
+@@ -51,9 +48,18 @@ export function resolveGitExecutable(
+   )
+ }
+ 
+-export const gitExecutable = lazy(() =>
+-  resolveGitExecutable(
++export const gitExecutable = lazy(() => {
++  // iPhoneOS: git is not part of the OS or the rootless bootstrap. Resolve it
++  // through PATH (the launcher prepends /var/jb/bin and /var/jb/usr/bin) and
++  // fail with an actionable message when it is absent instead of returning a
++  // bare "git" that surfaces as a generic ENOENT.
++  if (String(process.platform) === "ios") {
++    const git = which("git")
++    if (!git) throw new Error("git is not installed; install it with `apt install git` (rootless: /var/jb/usr/bin/apt)")
++    return git
++  }
++  return resolveGitExecutable(
+     process.platform,
+     process.platform === "win32" || process.platform === "darwin" ? which("git") : null,
+-  ),
+-)
++  )
++})
+diff --git a/packages/plugin/src/source.node.ts b/packages/plugin/src/source.node.ts
+index 24c2b02..9235d80 100644
+--- a/packages/plugin/src/source.node.ts
++++ b/packages/plugin/src/source.node.ts
+@@ -1,10 +1,17 @@
+-import { registerHooks } from "node:module"
++import * as nodeModule from "node:module"
+ import path from "node:path"
+ import { fileURLToPath } from "node:url"
+ import { localSource } from "./source.js"
+ import { missingPackageTarget } from "./source.package.js"
+ import { Host } from "./host.js"
+ 
++// iPhoneOS ships Node 22.9, which predates module.registerHooks (Node 22.15).
++// Fall back to a plain fresh dynamic import: package plugins and local plugin
++// files still load, but live reload of a local plugin's relative import graph
++// degrades because the fresh-import query parameter is only honoured by the
++// resolver hook. Documented in docs/OPENCODE_BUILD.md.
++const registerHooks = nodeModule.registerHooks
++
+ let generation = Date.now()
+ 
+ export async function prepareSource(entrypoint: string, track: (file: string, directory?: boolean) => void) {
+@@ -14,7 +21,7 @@ export async function prepareSource(entrypoint: string, track: (file: string, di
+     url.searchParams.set("__opencode_reload", version)
+     return url.href
+   }
+-  const hook = registerHooks({
++  const hook = registerHooks?.({
+     resolve(specifier, context, nextResolve) {
+       if (!context.parentURL || new URL(context.parentURL).searchParams.get("__opencode_reload") !== version)
+         return nextResolve(specifier, context)
+@@ -48,5 +55,5 @@ export async function prepareSource(entrypoint: string, track: (file: string, di
+     },
+   })
+   const specifier = fresh(entrypoint)
+-  return { version: specifier, load: () => Host.load(specifier), dispose: () => hook.deregister() }
++  return { version: specifier, load: () => Host.load(specifier), dispose: () => hook?.deregister() }
+ }
+diff --git a/packages/tui/src/app.tsx b/packages/tui/src/app.tsx
+index 16b7574..a5e1105 100644
+--- a/packages/tui/src/app.tsx
++++ b/packages/tui/src/app.tsx
+@@ -1,3 +1,4 @@
++import { mobileViewport, terminalRendererOptions } from "./util/mobile"
+ import { existsSync } from "fs"
+ import path from "path"
+ import { render, useRenderer } from "@opentui/solid"
+@@ -222,6 +223,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
+   const global = yield* Global.Service
+   const config = Config.resolve(yield* Effect.tryPromise(() => input.config.get()), {
+     terminalSuspend: process.platform !== "win32",
++    mobile: String(process.platform) === "ios",
+   })
+   const headers = Service.headers(input.server.endpoint)
+   const options = {
+@@ -258,10 +260,9 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
+     Effect.gen(function* () {
+       const options = {
+         externalOutputMode: "passthrough",
+-        targetFps: 60,
++        ...terminalRendererOptions(),
+         gatherStats: false,
+         exitOnCtrlC: false,
+-        useKittyKeyboard: {},
+         autoFocus: false,
+         openConsoleOnError: false,
+         useMouse: config.mouse,
+@@ -1551,6 +1552,22 @@ function App() {
+       <MediaHost />
+       <MigrationOverlay />
+       <Toast />
++      <Show when={!mobileViewport(dimensions().width, dimensions().height).usable}>
++        <box
++          position="absolute"
++          left={0}
++          top={0}
++          width="100%"
++          height="100%"
++          zIndex={3000}
++          backgroundColor={theme.background.base}
++          paddingLeft={1}
++          paddingTop={1}
++        >
++          <text fg={theme.text.base}>Resize terminal</text>
++          <text fg={theme.text.muted}>Min. 24 × 8</text>
++        </box>
++      </Show>
+     </box>
+   )
+ }
+diff --git a/packages/tui/src/component/mobile-home.tsx b/packages/tui/src/component/mobile-home.tsx
+new file mode 100644
+index 0000000..b99b0db
+--- /dev/null
++++ b/packages/tui/src/component/mobile-home.tsx
+@@ -0,0 +1,27 @@
++import { TextAttributes } from "@opentui/core"
++import { Show } from "solid-js"
++import { useTheme } from "../context/theme"
++import { mobileViewport } from "../util/mobile"
++
++export function MobileHome(props: { width: number; height: number; status: string }) {
++  const theme = useTheme()
++  const viewport = () => mobileViewport(props.width, props.height)
++  return (
++    <box width="100%" flexShrink={0} paddingTop={viewport().short ? 0 : 1}>
++      <box flexDirection="row" justifyContent="space-between" height={1} gap={1}>
++        <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
++          OpenCode
++        </text>
++        <text fg={theme.text.muted}>{props.status}</text>
++      </box>
++      <Show when={!viewport().short}>
++        <text fg={theme.text.base} marginTop={1}>
++          What would you like to build?
++        </text>
++      </Show>
++      <text fg={theme.text.muted} wrapMode="none" truncate>
++        {viewport().hints}
++      </text>
++    </box>
++  )
++}
+diff --git a/packages/tui/src/component/prompt/index.tsx b/packages/tui/src/component/prompt/index.tsx
+index c88800c..04a4ca0 100644
+--- a/packages/tui/src/component/prompt/index.tsx
++++ b/packages/tui/src/component/prompt/index.tsx
+@@ -1,3 +1,4 @@
++import { mobileViewport } from "../../util/mobile"
+ import {
+   BoxRenderable,
+   RGBA,
+@@ -248,6 +249,7 @@ export function Prompt(props: PromptProps) {
+   const measure = (text: string) => measureEditText(text, { widthMethod: renderer.widthMethod })
+   const exit = useExit()
+   const dimensions = useTerminalDimensions()
++  const viewport = createMemo(() => mobileViewport(dimensions().width, dimensions().height))
+   const theme = useTheme()
+   const newDesigns = useNewDesigns()
+   const { currentSyntax: syntax } = useThemes()
+@@ -1803,6 +1805,7 @@ export function Prompt(props: PromptProps) {
+   })
+ 
+   const placeholderText = createMemo(() => {
++    if (viewport().compact) return store.mode === "shell" ? "Run a command…" : "Ask about this project…"
+     const value = (() => {
+       if (store.mode === "shell") {
+         if (!shell().length) return undefined
+@@ -1861,7 +1864,7 @@ export function Prompt(props: PromptProps) {
+       }),
+     }
+   })
+-  const maxHeight = createMemo(() => Math.max(6, Math.floor(dimensions().height / 3)))
++  const maxHeight = () => viewport().promptRows
+ 
+   const promptBg = createMemo(() => theme.decrease(theme.background.raised.base))
+ 
+@@ -1878,9 +1881,9 @@ export function Prompt(props: PromptProps) {
+           }}
+         >
+           <box
+-            paddingLeft={dimensions().width < 44 ? 1 : 2}
+-            paddingRight={dimensions().width < 44 ? 1 : 2}
+-            paddingTop={1}
++            paddingLeft={viewport().padding}
++            paddingRight={viewport().padding}
++            paddingTop={viewport().compact ? 0 : 1}
+             flexShrink={0}
+             backgroundColor={promptBg()}
+             flexGrow={1}
+@@ -2064,7 +2067,13 @@ export function Prompt(props: PromptProps) {
+               cursorColor={disabled() ? theme.background.raised.base : theme.text.base}
+               syntaxStyle={syntax()}
+             />
+-            <box flexDirection="row" flexShrink={0} paddingTop={1} gap={1} justifyContent="space-between">
++            <box
++              flexDirection="row"
++              flexShrink={0}
++              paddingTop={viewport().compact ? 0 : 1}
++              gap={1}
++              justifyContent="space-between"
++            >
+               <PromptMetadataRow
+                 mode={store.mode}
+                 agent={agentLabel()}
+@@ -2082,32 +2091,34 @@ export function Prompt(props: PromptProps) {
+             </box>
+           </box>
+         </box>
+-        <box
+-          height={1}
+-          border={["left"]}
+-          borderColor={borderHighlight()}
+-          customBorderChars={{
+-            ...EmptyBorder,
+-            vertical: promptBg().a !== 0 ? "╹" : " ",
+-          }}
+-        >
++        <Show when={!viewport().compact}>
+           <box
+             height={1}
+-            border={["bottom"]}
+-            borderColor={promptBg()}
+-            customBorderChars={
+-              promptBg().a !== 0
+-                ? {
+-                    ...EmptyBorder,
+-                    horizontal: "▀",
+-                  }
+-                : {
+-                    ...EmptyBorder,
+-                    horizontal: " ",
+-                  }
+-            }
+-          />
+-        </box>
++            border={["left"]}
++            borderColor={borderHighlight()}
++            customBorderChars={{
++              ...EmptyBorder,
++              vertical: promptBg().a !== 0 ? "╹" : " ",
++            }}
++          >
++            <box
++              height={1}
++              border={["bottom"]}
++              borderColor={promptBg()}
++              customBorderChars={
++                promptBg().a !== 0
++                  ? {
++                      ...EmptyBorder,
++                      horizontal: "▀",
++                    }
++                  : {
++                      ...EmptyBorder,
++                      horizontal: " ",
++                    }
++              }
++            />
++          </box>
++        </Show>
+         <box width="100%" flexDirection="row" justifyContent="space-between" gap={2}>
+           <Slot path="prompt.footer" input={footerInput()}>
+             <Slot path="prompt.footer.status" input={footerInput()}>
+@@ -2156,22 +2167,31 @@ export function Prompt(props: PromptProps) {
+                     </box>
+                   </Match>
+                   <Match when={true}>
+-                    <Show when={locationLabelDisplay()} fallback={<text />}>
+-                      {(location) => (
+-                        <text
+-                          id="prompt.footer.location"
+-                          fg={locationActions.hovered() ? theme.text.base : theme.text.muted}
+-                          wrapMode="none"
+-                          truncate
+-                          flexGrow={1}
+-                          flexShrink={1}
+-                          onMouseOver={locationActions.onMouseOver}
+-                          onMouseOut={locationActions.onMouseOut}
+-                          onMouseUp={locationActions.onMouseUp}
+-                        >
+-                          {location()}
++                    <Show
++                      when={!viewport().compact}
++                      fallback={
++                        <text fg={theme.text.muted} wrapMode="none">
++                          {store.mode === "shell" ? "Enter run" : "Enter send"}
+                         </text>
+-                      )}
++                      }
++                    >
++                      <Show when={locationLabelDisplay()} fallback={<text />}>
++                        {(location) => (
++                          <text
++                            id="prompt.footer.location"
++                            fg={locationActions.hovered() ? theme.text.base : theme.text.muted}
++                            wrapMode="none"
++                            truncate
++                            flexGrow={1}
++                            flexShrink={1}
++                            onMouseOver={locationActions.onMouseOver}
++                            onMouseOut={locationActions.onMouseOut}
++                            onMouseUp={locationActions.onMouseUp}
++                          >
++                            {location()}
++                          </text>
++                        )}
++                      </Show>
+                     </Show>
+                   </Match>
+                 </Switch>
+diff --git a/packages/tui/src/config/index.tsx b/packages/tui/src/config/index.tsx
+index 88d6ecb..eda1eeb 100644
+--- a/packages/tui/src/config/index.tsx
++++ b/packages/tui/src/config/index.tsx
+@@ -304,7 +304,7 @@ export type Resolved = Omit<Info, "attention" | "cursor" | "keybinds" | "leader"
+ 
+ export function resolve(
+   input: Info,
+-  options: { terminalSuspend: boolean; environment?: Readonly<Record<string, string | undefined>> },
++  options: { terminalSuspend: boolean; mobile?: boolean; environment?: Readonly<Record<string, string | undefined>> },
+ ): Resolved {
+   const tabsMode = input.tabs?.mode ?? (input.tabs?.enabled === undefined ? "auto" : input.tabs.enabled ? "on" : "off")
+   const environment = options.environment ?? process.env
+@@ -321,6 +321,7 @@ export function resolve(
+ 
+   return {
+     ...input,
++    ...(options.mobile ? { animations: input.animations ?? false } : {}),
+     attention: {
+       notifications: input.attention?.notifications ?? false,
+       sound: input.attention?.sound ?? false,
+@@ -334,8 +335,8 @@ export function resolve(
+     leader: { timeout: input.leader?.timeout ?? 2000 },
+     mouse: input.mouse ?? true,
+     cursor: {
+-      style: input.cursor?.style ?? "block",
+-      blinking: input.cursor?.blinking ?? true,
++      style: input.cursor?.style ?? (options.mobile ? "line" : "block"),
++      blinking: input.cursor?.blinking ?? !options.mobile,
+     },
+     session: {
+       ...input.session,
+diff --git a/packages/tui/src/feature-plugins/home/footer.tsx b/packages/tui/src/feature-plugins/home/footer.tsx
+index 31a3955..035337e 100644
+--- a/packages/tui/src/feature-plugins/home/footer.tsx
++++ b/packages/tui/src/feature-plugins/home/footer.tsx
+@@ -1,3 +1,4 @@
++import { mobileViewport } from "../../util/mobile"
+ import { Plugin } from "@opencode/plugin/tui"
+ import { createMemo, Match, Show, Switch } from "solid-js"
+ import { useTerminalDimensions } from "../../util/terminal-dimensions"
+@@ -31,8 +32,7 @@ function Mcp(props: { context: Plugin.Context }) {
+             <Match when={true}>
+               <span
+                 style={{
+-                  fg:
+-                    count() > 0 ? props.context.theme.text.feedback.success.base : props.context.theme.text.muted,
++                  fg: count() > 0 ? props.context.theme.text.feedback.success.base : props.context.theme.text.muted,
+                 }}
+               >
+                 ⊙{" "}
+@@ -77,15 +77,16 @@ function Plugins(props: { context: Plugin.Context }) {
+ function View(props: { context: Plugin.Context }) {
+   const dimensions = useTerminalDimensions()
+   const visibility = createMemo(() => homeFooterVisibility(dimensions().width))
++  const viewport = () => mobileViewport(dimensions().width, dimensions().height)
+ 
+   return (
+-    <Show when={dimensions().height >= 14 && dimensions().width >= 44}>
++    <Show when={viewport().usable}>
+       <box
+         width="100%"
+-        paddingTop={dimensions().height < 16 ? 0 : 1}
+-        paddingBottom={dimensions().height < 16 ? 0 : 1}
+-        paddingLeft={2}
+-        paddingRight={2}
++        paddingTop={viewport().compact ? 0 : dimensions().height < 16 ? 0 : 1}
++        paddingBottom={viewport().compact ? 0 : dimensions().height < 16 ? 0 : 1}
++        paddingLeft={viewport().padding}
++        paddingRight={viewport().padding}
+         flexDirection="row"
+         flexShrink={0}
+         gap={2}
+diff --git a/packages/tui/src/feature-plugins/prompt/footer.tsx b/packages/tui/src/feature-plugins/prompt/footer.tsx
+index d03625d..f619bdf 100644
+--- a/packages/tui/src/feature-plugins/prompt/footer.tsx
++++ b/packages/tui/src/feature-plugins/prompt/footer.tsx
+@@ -1,3 +1,4 @@
++import { mobileViewport } from "../../util/mobile"
+ import { Plugin } from "@opencode/plugin/tui"
+ import { createMemo, createSignal, Match, Show, Switch } from "solid-js"
+ import { contextUsage, formatContextUsage } from "../../util/session"
+@@ -22,6 +23,7 @@ export function PromptFooter(props: {
+   hints?: boolean
+ }) {
+   const dimensions = useTerminalDimensions()
++  const viewport = () => mobileViewport(dimensions().width, dimensions().height)
+   const [liveHovered, setLiveHovered] = createSignal(false)
+   const counts = createMemo(() =>
+     props.sessionID
+@@ -77,6 +79,16 @@ export function PromptFooter(props: {
+ 
+   return (
+     <Switch>
++      <Match when={viewport().narrow && props.mode === "normal" && live().length === 0 && !goal()}>
++        <text
++          fg={props.context.theme.text.base}
++          wrapMode="none"
++          flexShrink={0}
++          onMouseUp={() => props.context.keymap.dispatch("command.palette.show")}
++        >
++          / commands
++        </text>
++      </Match>
+       <Match when={props.mode === "normal"}>
+         <Switch>
+           <Match when={goal() || live().length > 0 || status().core.length > 0 || status().extras.length > 0}>
+diff --git a/packages/tui/src/routes/home.tsx b/packages/tui/src/routes/home.tsx
+index ddba555..417f419 100644
+--- a/packages/tui/src/routes/home.tsx
++++ b/packages/tui/src/routes/home.tsx
+@@ -15,6 +15,8 @@ import { useTheme } from "../context/theme"
+ import { useUpdateNotification } from "../context/update-notification"
+ import { useExit } from "../context/exit"
+ import { FadeInText } from "../component/fade-in-text"
++import { MobileHome } from "../component/mobile-home"
++import { mobileViewport } from "../util/mobile"
+ 
+ const placeholder = {
+   normal: ["Fix a TODO in the codebase", "What is the tech stack of this project?", "Fix broken tests"],
+@@ -32,6 +34,7 @@ export function Home() {
+   const data = useData()
+   const location = useLocation()
+   const dimensions = useTerminalDimensions()
++  const viewport = createMemo(() => mobileViewport(dimensions().width, dimensions().height))
+   const [logoWidth, setLogoWidth] = createSignal(0)
+   // Global MCP elicitations can arrive without a session route, so keep them reachable from Home.
+   const currentLocation = () => route.location ?? data.location.default()
+@@ -85,26 +88,43 @@ export function Home() {
+     <>
+       <box
+         flexGrow={1}
++        minHeight={0}
+         alignItems="center"
+-        paddingLeft={dimensions().width < 44 ? 1 : 2}
+-        paddingRight={dimensions().width < 44 ? 1 : 2}
++        paddingLeft={viewport().padding}
++        paddingRight={viewport().padding}
+       >
++        <Show when={viewport().compact}>
++          <MobileHome
++            width={dimensions().width}
++            height={dimensions().height}
++            status={local.model.ready ? (local.model.current() ? "Ready" : "Connect") : "Loading"}
++          />
++        </Show>
+         <box flexGrow={1} minHeight={0} />
+-        <box height={3} minHeight={0} flexShrink={1} />
++        <Show when={!viewport().compact}>
++          <box height={3} minHeight={0} flexShrink={1} />
++          <box
++            flexShrink={0}
++            onSizeChange={function () {
++              setLogoWidth(this.width)
++            }}
++          >
++            <Logo />
++          </box>
++          <box height={1} flexShrink={0} />
++          <UpdateNotification width={logoWidth()} />
++        </Show>
+         <box
++          width="100%"
++          maxWidth={viewport().compact ? undefined : 75}
++          zIndex={1000}
++          paddingTop={viewport().compact ? 0 : 1}
+           flexShrink={0}
+-          onSizeChange={function () {
+-            setLogoWidth(this.width)
+-          }}
++          position="relative"
+         >
+-          <Logo />
+-        </box>
+-        <box height={1} flexShrink={0} />
+-        <UpdateNotification width={logoWidth()} />
+-        <box width="100%" maxWidth={75} zIndex={1000} paddingTop={1} flexShrink={0} position="relative">
+           <Prompt ref={bind} placeholders={placeholder} disabled={forms().length > 0} />
+         </box>
+-        <box flexGrow={1} minHeight={0} />
++        <box flexGrow={viewport().compact ? 0 : 1} minHeight={0} />
+       </box>
+       <box width="100%" flexShrink={0}>
+         <Slot path="home.footer" />
+diff --git a/packages/tui/src/routes/session/index.tsx b/packages/tui/src/routes/session/index.tsx
+index f4c32d7..c21c9c5 100644
+--- a/packages/tui/src/routes/session/index.tsx
++++ b/packages/tui/src/routes/session/index.tsx
+@@ -129,6 +129,7 @@ import {
+ import { switchLabel } from "../../util/model"
+ import { findMessageBoundary, messageNavigationSlack } from "./message-navigation"
+ import { stringWidth } from "../../util/string-width"
++import { mobileViewport } from "../../util/mobile"
+ import { useArgs } from "../../context/args"
+ import { withTimestampedFallback } from "@opencode/util/session-title-fallback"
+ import { SessionTurn } from "@opencode/util/session-turn"
+@@ -291,6 +292,7 @@ export function Session(props: {
+   renderer.prependListener("resize", windowTranscript)
+   onCleanup(() => renderer.off("resize", windowTranscript))
+   const dimensions = useTerminalDimensions()
++  const viewport = createMemo(() => mobileViewport(dimensions().width, dimensions().height))
+   const thinkingMode = createMemo<ThinkingMode>(() => config.session?.thinking ?? "hide")
+   const showScrollbar = createMemo(() => config.session?.scrollbar ?? false)
+   const markdownMode = createMemo(() => config.session?.markdown ?? "rendered")
+@@ -318,7 +320,9 @@ export function Session(props: {
+     enabled: () => props.sidebarVisible && dimensions().width - props.verticalTabsWidth <= 120 && !disabled(),
+     commands: [{ bind: "escape,ctrl+c", title: "Close sidebar", group: "Session", run: props.onToggleSidebar }],
+   }))
+-  const contentWidth = createMemo(() => (props.width ?? dimensions().width - props.verticalTabsWidth) - 4)
++  const contentWidth = createMemo(() =>
++    Math.max(1, (props.width ?? dimensions().width - props.verticalTabsWidth) - viewport().padding * 2),
++  )
+   const models = createMemo(() => data.location.model.list(location()) ?? [])
+ 
+   const scrollAcceleration = createMemo(() => getScrollAcceleration(config))
+@@ -1589,7 +1593,9 @@ export function Session(props: {
+       },
+       run: () => {
+         const lastAssistantMessage = messagesBeforeRevert().findLast(
+-          (msg) => msg.type === "assistant" || (msg.type === "compaction" && msg.status === "completed" && msg.summary.trim() !== ""),
++          (msg) =>
++            msg.type === "assistant" ||
++            (msg.type === "compaction" && msg.status === "completed" && msg.summary.trim() !== ""),
+         )
+         if (!lastAssistantMessage) {
+           toast.show({ message: "No assistant messages found", variant: "error" })
+@@ -1856,9 +1862,9 @@ export function Session(props: {
+         <box
+           flexGrow={1}
+           minHeight={0}
+-          paddingBottom={1}
+-          paddingLeft={dimensions().width < 44 ? 1 : 2}
+-          paddingRight={dimensions().width < 44 ? 1 : 2}
++          paddingBottom={viewport().compact ? 0 : 1}
++          paddingLeft={viewport().padding}
++          paddingRight={viewport().padding}
+         >
+           <Show when={session()}>
+             <box flexGrow={1} minHeight={0} position="relative">
+@@ -1926,9 +1932,7 @@ export function Session(props: {
+                   onMouseOut={() => setLatestHovered(false)}
+                   onMouseUp={toBottom}
+                 >
+-                  <text
+-                    fg={latestHovered() ? theme.text.action.secondary.hovered : theme.text.action.secondary.base}
+-                  >
++                  <text fg={latestHovered() ? theme.text.action.secondary.hovered : theme.text.action.secondary.base}>
+                     Jump to latest ↓
+                   </text>
+                 </box>
+@@ -1974,12 +1978,7 @@ export function Session(props: {
+                     }}
+                   </Show>
+                 </Match>
+-                <Match
+-                  when={
+-                    session() &&
+-                    currentLocation.error?.location.directory === session()!.location.directory
+-                  }
+-                >
++                <Match when={session() && currentLocation.error?.location.directory === session()!.location.directory}>
+                   <SessionLocationMissing
+                     directory={session()!.location.directory}
+                     projectID={session()!.projectID}
+@@ -3381,9 +3380,7 @@ function BlockTool(props: BlockToolProps) {
+               <Show
+                 when={props.spinner}
+                 fallback={
+-                  <text
+-                    fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.muted)}
+-                  >
++                  <text fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.muted)}>
+                     {title()}
+                   </text>
+                 }
+@@ -3583,11 +3580,7 @@ function ShellDisplay(props: {
+           <Show
+             when={isRunning()}
+             fallback={
+-              <text
+-                fg={theme.text.base}
+-                wrapMode={expanded() ? "word" : "char"}
+-                maxHeight={expanded() ? undefined : 2}
+-              >
++              <text fg={theme.text.base} wrapMode={expanded() ? "word" : "char"} maxHeight={expanded() ? undefined : 2}>
+                 {limitedInput()}
+               </text>
+             }
+@@ -3688,7 +3681,9 @@ function Read(props: ToolProps) {
+         Read {pathFormatter.format(stringValue(props.input.path))}
+         <Show when={props.input.offset !== undefined || props.input.limit !== undefined}>
+           :{finiteNumber(props.input.offset) || 1}-
+-          {props.input.limit ? (finiteNumber(props.input.offset) || 1) + (finiteNumber(props.input.limit) || 0) - 1 : ""}
++          {props.input.limit
++            ? (finiteNumber(props.input.offset) || 1) + (finiteNumber(props.input.limit) || 0) - 1
++            : ""}
+         </Show>
+       </InlineTool>
+       <For each={loaded()}>
+diff --git a/packages/tui/src/ui/dialog.tsx b/packages/tui/src/ui/dialog.tsx
+index da82f3c..c575ae0 100644
+--- a/packages/tui/src/ui/dialog.tsx
++++ b/packages/tui/src/ui/dialog.tsx
+@@ -1,3 +1,4 @@
++import { mobileViewport } from "../util/mobile"
+ import { useRenderer } from "@opentui/solid"
+ import { useTerminalDimensions } from "../util/terminal-dimensions"
+ import {
+@@ -58,6 +59,7 @@ export function Dialog(
+   // A tightly spaced dialog has no padding rows, so nothing is left over.
+   const trailing = () => (dialog.tight ? 0 : 1)
+   const topGap = () => {
++    if (!props.centered && mobileViewport(dimensions().width, dimensions().height).compact) return 1
+     const base = dialogTopGap(dimensions().height, props.centered)
+     if (!props.fit) return base
+     return Math.max(0, Math.min(base, dimensions().height - (contentHeight() - trailing())))
+diff --git a/packages/tui/src/util/mobile.ts b/packages/tui/src/util/mobile.ts
+new file mode 100644
+index 0000000..4e92041
+--- /dev/null
++++ b/packages/tui/src/util/mobile.ts
+@@ -0,0 +1,31 @@
++import type { CliRendererConfig } from "@opentui/core"
++
++export function mobileViewport(width: number, height: number) {
++  const compact = width < 72 || height < 20
++  return {
++    compact,
++    narrow: width < 72,
++    short: height < 16,
++    usable: width >= 24 && height >= 8,
++    padding: compact ? 1 : 2,
++    promptRows: compact ? Math.max(1, Math.min(3, Math.floor(height / 4))) : Math.max(6, Math.floor(height / 3)),
++    hints: width < 40 ? "/models  /exit" : "/models  /sessions  /exit",
++  }
++}
++
++export function terminalRendererOptions(platform: string = process.platform): CliRendererConfig {
++  if (platform !== "ios") return { targetFps: 60, useKittyKeyboard: {} }
++  // EverTerm 1.5-2 treats each synchronized-output block as a full-screen
++  // present: wrapping changed frames in ESC[?2026h ... ESC[?2026l makes the
++  // whole screen flash while typing or streaming. Device A/B on the target
++  // iPhone (2026-11-03) showed that dropping the envelope removes the flash
++  // while keeping diffed frame output. Still cap animations and resize bursts
++  // on a phone compositor.
++  return {
++    targetFps: 20,
++    maxFps: 20,
++    debounceDelay: 80,
++    synchronizedOutput: "never",
++    useKittyKeyboard: null,
++  }
++}
+diff --git a/packages/tui/test/__snapshots__/mobile-ui.test.tsx.snap b/packages/tui/test/__snapshots__/mobile-ui.test.tsx.snap
+new file mode 100644
+index 0000000..2d5952d
+--- /dev/null
++++ b/packages/tui/test/__snapshots__/mobile-ui.test.tsx.snap
+@@ -0,0 +1,17 @@
++// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
++
++exports[`phone home keeps the composer and commands visible with the keyboard open 1`] = `
++" OpenCode                       Connect
++ /models  /sessions  /exit
++
++
++
++
++
++
++
++ ┃ Ask about this project…
++ ┃
++ Enter send                  / commands
++"
++`;
+diff --git a/packages/tui/test/app-lifecycle.test.tsx b/packages/tui/test/app-lifecycle.test.tsx
+index fa81066..18f572a 100644
+--- a/packages/tui/test/app-lifecycle.test.tsx
++++ b/packages/tui/test/app-lifecycle.test.tsx
+@@ -1502,10 +1502,10 @@ test("ctrl+c dismisses autocomplete and shell mode before exiting", async () =>
+ 
+ test.skipIf(process.platform === "win32").each(["manual", "select"] as const)(
+   "selection copy and pane management respect %s mode in the prompt and terminal pane",
+-    async (copy) => {
+-      await using state = await tmpdir()
+-      const setup = await createTestRenderer({ width: 100, height: 30, kittyKeyboard: true })
+-      await setup.renderer.setupTerminal()
++  async (copy) => {
++    await using state = await tmpdir()
++    const setup = await createTestRenderer({ width: 100, height: 30, kittyKeyboard: true })
++    await setup.renderer.setupTerminal()
+     setup.renderer.start()
+     const ready = Promise.withResolvers<void>()
+     const session = {
+@@ -2095,9 +2095,7 @@ test("free usage limit offers OpenCode Go once per 24h, transitions Subscribe to
+   setup.mockInput.pressEnter()
+   await setup.waitForFrame((frame) => frame.includes("GOGO-1234"))
+   expect(openSpy).toHaveBeenCalledWith("https://opencode.ai/go")
+-  expect(oauthRequests).toEqual([
+-    { methodID: "device", answer: { server: "https://opencode.ai/console" } },
+-  ])
++  expect(oauthRequests).toEqual([{ methodID: "device", answer: { server: "https://opencode.ai/console" } }])
+   const connectFrame = setup.captureCharFrame()
+   expect(connectFrame).toContain("OpenCode Console account")
+   expect(connectFrame).not.toContain("Enter Go API key")
+@@ -2387,7 +2385,13 @@ test("free usage limit Subscribe handles mid-auth/mid-sync Escape, sync failure,
+     created: 6,
+     type: "session.step.started",
+     durable: { aggregateID: session.id, seq: 6, version: 1 },
+-    data: { sessionID: session.id, assistantMessageID: "msg_free_assistant_expired", agent: "build", model, started: 6 },
++    data: {
++      sessionID: session.id,
++      assistantMessageID: "msg_free_assistant_expired",
++      agent: "build",
++      model,
++      started: 6,
++    },
+   })
+   setup.events.emit({
+     id: "evt_free_limit_expired_fail",
+diff --git a/packages/tui/test/mobile-terminal.test.ts b/packages/tui/test/mobile-terminal.test.ts
+new file mode 100644
+index 0000000..e8d02d6
+--- /dev/null
++++ b/packages/tui/test/mobile-terminal.test.ts
+@@ -0,0 +1,101 @@
++import { expect, test } from "bun:test"
++import { CliRenderer, TextRenderable } from "@opentui/core"
++import { ManualClock } from "@opentui/core/testing"
++import { Readable, Writable } from "node:stream"
++import { resolve } from "../src/config"
++import { mobileViewport, terminalRendererOptions } from "../src/util/mobile"
++
++test("iOS defaults use reduced motion without overriding explicit preferences", () => {
++  const mobile = resolve({}, { terminalSuspend: false, mobile: true })
++  expect(mobile.animations).toBe(false)
++  expect(mobile.cursor).toEqual({ style: "line", blinking: false })
++  const custom = resolve(
++    { animations: true, cursor: { style: "block", blinking: true } },
++    {
++      terminalSuspend: false,
++      mobile: true,
++    },
++  )
++  expect(custom.animations).toBe(true)
++  expect(custom.cursor).toEqual({ style: "block", blinking: true })
++  expect(resolve({}, { terminalSuspend: true }).cursor).toEqual({ style: "block", blinking: true })
++})
++
++test("phone viewport reserves room for input when the software keyboard reduces its height", () => {
++  expect(mobileViewport(40, 12)).toMatchObject({ compact: true, short: true, usable: true, padding: 1, promptRows: 3 })
++  expect(mobileViewport(28, 8)).toMatchObject({ usable: true, promptRows: 2 })
++  expect(mobileViewport(16, 5).usable).toBe(false)
++  expect(mobileViewport(100, 30).compact).toBe(false)
++  expect(mobileViewport(100, 12).compact).toBe(true)
++})
++
++test("iOS renderer updates frames without synchronized output and restores the terminal", async () => {
++  const writes: Buffer[] = []
++  const stdout = Object.assign(
++    new Writable({
++      write(chunk, _encoding, complete) {
++        writes.push(Buffer.from(chunk))
++        complete()
++      },
++    }),
++    { isTTY: true, columns: 40, rows: 12, getColorDepth: () => 24 },
++  ) as unknown as NodeJS.WriteStream
++  const stdin = new Readable({ read() {} }) as NodeJS.ReadStream
++  const renderer = new CliRenderer(stdin, stdout, 40, 12, {
++    ...terminalRendererOptions("ios"),
++    clock: new ManualClock(),
++    consoleMode: "disabled",
++    remote: true,
++    environment: { TERM: "xterm-256color" },
++    exitOnCtrlC: false,
++  })
++  try {
++    await renderer.setupTerminal()
++    const text = new TextRenderable(renderer, { content: "Ready", height: 1 })
++    renderer.root.add(text)
++    writes.length = 0
++    await renderer["loop"]()
++    await renderer["nativeSession"].idle()
++    const frame = Buffer.concat(writes).toString()
++    // EverTerm 1.5-2 flashes the whole screen for every synchronized-output
++    // block, so the iOS profile must not emit the DECSET 2026 envelope.
++    expect(renderer["synchronizedOutput"]).toBe("never")
++    expect(frame).not.toContain("\x1b[?2026h")
++    expect(frame).not.toContain("\x1b[?2026l")
++    expect(frame).toContain("Ready")
++    expect(renderer.targetFps).toBe(20)
++    expect(renderer.maxFps).toBe(20)
++    // Startup capability replies can invalidate the first paint on macOS.
++    // Observe two genuinely quiet frames before measuring steady-state output.
++    let quiet = 0
++    for (let pass = 0; pass < 10 && quiet < 2; pass++) {
++      writes.length = 0
++      await renderer["loop"]()
++      await renderer["nativeSession"].idle()
++      quiet = Buffer.concat(writes).length === 0 ? quiet + 1 : 0
++    }
++    expect({ quiet, lastOutput: Buffer.concat(writes).toString() }).toMatchObject({ quiet: 2 })
++    writes.length = 0
++    for (let frame = 0; frame < 3; frame++) {
++      await renderer["loop"]()
++      await renderer["nativeSession"].idle()
++    }
++    expect(Buffer.concat(writes).length).toBe(0)
++    for (let index = 0; index < 30; index++) text.content = `Reply ${index}`
++    await renderer["loop"]()
++    await renderer["nativeSession"].idle()
++    const changed = Buffer.concat(writes).toString()
++    // A diff emits changed cells, rather than repeating the unchanged "Re".
++    expect(changed).toContain("29")
++    expect(changed).not.toContain("\x1b[?2026h")
++    expect(changed).not.toContain("\x1b[?2026l")
++    expect(changed).not.toContain("\x1b[2J")
++    expect(changed).not.toContain("\x1b[?1049h")
++  } finally {
++    renderer.destroy()
++    await renderer.closed
++  }
++  const restored = Buffer.concat(writes).toString()
++  expect(restored).toContain("\x1b[?1049l")
++  expect(restored).toContain("\x1b[?25h")
++})
+diff --git a/packages/tui/test/mobile-ui.test.tsx b/packages/tui/test/mobile-ui.test.tsx
+new file mode 100644
+index 0000000..8d4fad6
+--- /dev/null
++++ b/packages/tui/test/mobile-ui.test.tsx
+@@ -0,0 +1,64 @@
++import { expect, test } from "bun:test"
++import { TextareaRenderable } from "@opentui/core"
++import { createAppFixture } from "./fixture/app"
++
++test("phone home keeps the composer and commands visible with the keyboard open", async () => {
++  await using setup = await createAppFixture({ width: 40, height: 12 })
++  await setup.ready
++  await setup.waitForFrame(() => setup.renderer.currentFocusedRenderable instanceof TextareaRenderable)
++  const input = setup.renderer.currentFocusedRenderable as TextareaRenderable
++  input.clear()
++  const frame = await setup.waitForFrame((frame) => frame.includes("Enter send"))
++  expect(frame).toContain("OpenCode")
++  expect(frame).toContain("/ commands")
++  expect(frame).toContain("/models")
++  expect(frame).toContain("/exit")
++  expect(setup.renderer.currentFocusedRenderable).toBeInstanceOf(TextareaRenderable)
++  expect(
++    frame
++      .split("\n")
++      .map((line) => line.trimEnd())
++      .join("\n"),
++  ).toMatchSnapshot()
++})
++
++test("phone resizing preserves the draft, Unicode and focused editor", async () => {
++  await using setup = await createAppFixture({ width: 40, height: 18 })
++  await setup.ready
++  await setup.waitForFrame(() => setup.renderer.currentFocusedRenderable instanceof TextareaRenderable)
++  const input = setup.renderer.currentFocusedRenderable as TextareaRenderable
++  input.clear()
++  const draft = "中文 café e\u0301 👩‍💻 مرحبا"
++  await setup.mockInput.pasteBracketedText(draft)
++  await setup.waitForFrame(() => input.plainText === draft)
++  for (const [width, height] of [
++    [28, 10],
++    [16, 5],
++    [100, 30],
++    [40, 12],
++  ]) {
++    setup.resize(width, height)
++    await setup.renderOnce()
++    expect(input.plainText).toBe(draft)
++    expect(setup.renderer.currentFocusedRenderable).toBe(input)
++    if (width === 16) expect(setup.captureCharFrame()).toContain("Resize")
++  }
++  expect(setup.captureCharFrame()).toContain("Enter send")
++  input.clear()
++  await setup.waitForFrame(() => input.plainText === "")
++})
++
++test.each(["dark", "light"] as const)("phone commands remain keyboard-accessible in %s mode", async (mode) => {
++  await using setup = await createAppFixture({ width: 40, height: 18, config: { animations: false, theme: { mode } } })
++  await setup.ready
++  await setup.waitForFrame(() => setup.renderer.currentFocusedRenderable instanceof TextareaRenderable)
++  const input = setup.renderer.currentFocusedRenderable as TextareaRenderable
++  input.clear()
++  await setup.mockInput.typeText("/")
++  await setup.waitForFrame((frame) => frame.includes("models"))
++  await setup.mockInput.pressEscape()
++  await setup.waitForFrame(() => setup.renderer.currentFocusedRenderable instanceof TextareaRenderable)
++  expect(setup.captureCharFrame()).toContain("/ commands")
++  input.clear()
++  await setup.waitForFrame(() => input.plainText === "")
++})
+diff --git a/packages/util/src/runtime/import.node.ts b/packages/util/src/runtime/import.node.ts
+index 1a7a3c2..8b97ef6 100644
+--- a/packages/util/src/runtime/import.node.ts
++++ b/packages/util/src/runtime/import.node.ts
+@@ -1,12 +1,26 @@
+-import { Script, constants } from "node:vm"
+-import { registerHooks } from "node:module"
++import * as nodeVm from "node:vm"
++import * as nodeModule from "node:module"
+ import { statSync } from "node:fs"
+ import path from "node:path"
+ import { pathToFileURL } from "node:url"
+ 
++// iPhoneOS ships Node 22.9, which predates module.registerHooks (Node 22.15).
++// Without it, package resolution for plugin entrypoints falls back to a
++// CommonJS resolve anchored at the plugin directory. Package exports still apply
++// (the "require" condition wins); extension-less local files are not resolved,
++// which only degrades plugin local-directory discovery (documented in
++// docs/OPENCODE_BUILD.md).
++const registerHooks = nodeModule.registerHooks
++
++// The Node 18 iPhoneOS fallback runtime predates vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER
++// (Node 20.12); without the vm.Script indirection, plugin entrypoints are imported directly.
++const vmConstants =
++  (nodeVm as typeof nodeVm & { constants?: { USE_MAIN_CONTEXT_DEFAULT_LOADER?: unknown } }).constants ?? {}
++
+ export async function importModule(specifier: string) {
+-  const imported = (await new Script(`import(${JSON.stringify(specifier)})`, {
+-    importModuleDynamically: constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
++  if (vmConstants.USE_MAIN_CONTEXT_DEFAULT_LOADER === undefined) return import(specifier)
++  const imported = (await new nodeVm.Script(`import(${JSON.stringify(specifier)})`, {
++    importModuleDynamically: vmConstants.USE_MAIN_CONTEXT_DEFAULT_LOADER as never,
+   }).runInThisContext()) as unknown
+   if (typeof imported !== "object" || imported === null) return imported
+ 
+@@ -18,6 +32,7 @@ export async function importModule(specifier: string) {
+ }
+ 
+ export function resolveModule(specifier: string, directory: string) {
++  if (!registerHooks) return resolveModuleWithoutHooks(specifier, directory)
+   // Node only accepts import.meta.resolve's parent URL behind an experimental
+   // flag. Scope this synchronous resolution to the caller's package directory
+   // through the supported resolver hook instead.
+@@ -52,6 +67,13 @@ export function resolveModule(specifier: string, directory: string) {
+   }
+ }
+ 
++function resolveModuleWithoutHooks(specifier: string, directory: string) {
++  const require = nodeModule.createRequire(path.join(directory, "package.json"))
++  const resolved = require.resolve(path.isAbsolute(specifier) ? specifier : specifier)
++  statSync(resolved)
++  return pathToFileURL(resolved).href
++}
++
+ function missing(error: unknown) {
+   return (
+     error instanceof Error &&
+diff --git a/patches/@effect%2Fsql-sqlite-node@4.1.0.patch b/patches/@effect%2Fsql-sqlite-node@4.1.0.patch
+new file mode 100644
+index 0000000..e4462d6
+--- /dev/null
++++ b/patches/@effect%2Fsql-sqlite-node@4.1.0.patch
+@@ -0,0 +1,121 @@
++diff --git a/dist/SqliteClient.js b/dist/SqliteClient.js
++--- a/dist/SqliteClient.js
+++++ b/dist/SqliteClient.js
++@@ -31,7 +31,9 @@
++ import { classifySqliteError, SqlError } from "effect/sql/SqlError";
++ import * as Statement from "effect/sql/Statement";
++ import * as Stream from "effect/Stream";
++-import { backup as backupDatabase, DatabaseSync } from "node:sqlite";
+++import * as sqlite from "node:sqlite";
+++const { DatabaseSync } = sqlite;
+++const backupDatabase = Reflect.get(sqlite, "backup");
++ const ATTR_DB_SYSTEM_NAME = "db.system.name";
++ const MAX_BUSY_TIMEOUT = 2_147_483_647;
++ const NANOS_PER_MILLI = /*#__PURE__*/BigInt(1_000_000);
++@@ -116,7 +118,7 @@
++       return Effect.try({
++         try: () => {
++           statement.setReadBigInts(useSafeIntegers);
++-          if (!raw || statement.columns().length > 0) {
+++          if (!raw || typeof statement.columns !== "function" || statement.columns().length > 0) {
++             return statement.all(...params);
++           }
++           const result = statement.run(...params);
++@@ -135,34 +137,27 @@
++       return Effect.try({
++         try: () => {
++           statement.setReadBigInts(useSafeIntegers);
++-          return statement.all(...params);
+++          // The iOS Node 22.9 runtime predates setReturnArrays.
+++          if (typeof statement.setReturnArrays !== "function") {
+++            return statement.all(...params).map(row => Object.values(row));
+++          }
+++          statement.setReturnArrays(true);
+++          try {
+++            return statement.all(...params);
+++          } finally {
+++            statement.setReturnArrays(false);
+++          }
++         },
++         catch: cause => new SqlError({
++           reason: classifyError(cause, "Failed to execute statement", "execute")
++         })
++       });
++     });
++-    const runStatementValuesUnprepared = (statement, params) => Effect.withFiber(fiber => {
++-      const useSafeIntegers = Context.get(fiber.context, Client.SafeIntegers);
++-      return Effect.try({
++-        try: () => {
++-          statement.setReadBigInts(useSafeIntegers);
++-          statement.setReturnArrays(true);
++-          return statement.all(...params);
++-        },
++-        catch: cause => new SqlError({
++-          reason: classifyError(cause, "Failed to execute statement", "execute")
++-        })
++-      });
++-    });
++     const run = (sql, params, raw = false) => Effect.flatMap(Cache.get(prepareCache, sql), s => runStatement(s, params, raw));
++-    const runValues = (sql, params) => Effect.acquireUseRelease(Cache.get(prepareCache, sql), statement => {
++-      statement.setReturnArrays(true);
++-      return runStatementValues(statement, params);
++-    }, statement => Effect.sync(() => statement.setReturnArrays(false)));
++-    const runValuesUnprepared = (sql, params) => Effect.flatMap(prepare(sql), statement => runStatementValuesUnprepared(statement, params));
+++    const runValues = (sql, params) => Effect.flatMap(Cache.get(prepareCache, sql), statement => runStatementValues(statement, params));
+++    const runValuesUnprepared = (sql, params) => Effect.flatMap(prepare(sql), statement => runStatementValues(statement, params));
++     return identity({
++-      isTransaction: () => db.isTransaction,
+++      isTransaction: typeof db.isTransaction === "boolean" ? () => db.isTransaction : undefined,
++       execute(sql, params, transformRows) {
++         return transformRows ? Effect.map(run(sql, params), transformRows) : run(sql, params);
++       },
++@@ -186,14 +181,19 @@
++         return Effect.suspend(() => {
++           let totalPages = 0;
++           return Effect.tryPromise({
++-            try: () => backupDatabase(db, destination, {
++-              progress: progress => {
++-                totalPages = progress.totalPages;
+++            try: () => {
+++              if (typeof backupDatabase !== "function") {
+++                throw new Error("sqlite backup is not supported by this Node runtime");
++               }
++-            }).then(pages => ({
++-              totalPages: totalPages || pages,
++-              remainingPages: 0
++-            })),
+++              return backupDatabase(db, destination, {
+++                progress: progress => {
+++                  totalPages = progress.totalPages;
+++                }
+++              }).then(pages => ({
+++                totalPages: totalPages || pages,
+++                remainingPages: 0
+++              }));
+++            },
++             catch: cause => new SqlError({
++               reason: classifyError(cause, "Failed to backup database", "backup")
++             })
++@@ -202,7 +202,12 @@
++       },
++       loadExtension(path) {
++         return Effect.acquireUseRelease(Effect.sync(() => setLoadExtensionEnabled(db, true)), () => Effect.try({
++-          try: () => db.loadExtension(path),
+++          try: () => {
+++            if (typeof db.loadExtension !== "function") {
+++              throw new Error("sqlite extension loading is not supported by this Node runtime");
+++            }
+++            return db.loadExtension(path);
+++          },
++           catch: cause => new SqlError({
++             reason: classifyError(cause, "Failed to load extension", "loadExtension")
++           })
++@@ -220,7 +225,7 @@
++   } = Client.makeSqliteAcquirers({
++     connection: Effect.succeed(connection),
++     semaphore: yield* Semaphore.make(1),
++-    isTransaction: conn => conn.isTransaction()
+++    isTransaction: connection.isTransaction && (conn => conn.isTransaction())
++   });
++   return Object.assign(yield* Client.make({
++     driver: "sqlite-node",

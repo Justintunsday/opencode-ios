@@ -310,9 +310,9 @@ cmd_deps_patches() {
   done
   grep -q 'ios: "libopentui.dylib"' "$core/node-assets.js" ||
     die "dependency patch marker missing from node-assets.js"
-  grep -q 'OPENCODE_IOS === "1"' "$core/chunk-node-2kafthqr.js" ||
+  grep -q 'OPENCODE_IOS === "1"' "$core/chunk-node-0d21k9fy.js" ||
     die "dependency patch marker missing from the runtime FFI chunk"
-  grep -qF 'Tree-sitter workers are disabled on iPhoneOS (process-wide W^X)' "$core/chunk-node-abxnsvep.js" ||
+  grep -qF 'Tree-sitter workers are disabled on iPhoneOS (process-wide W^X)' "$core/chunk-node-v51srna3.js" ||
     die "dependency patch marker missing: iOS tree-sitter worker fallback"
   log "applied ${#patches[@]} dependency patch(es) to @opentui/core ($core)"
 }

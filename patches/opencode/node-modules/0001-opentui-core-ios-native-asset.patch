@@ -17,7 +17,7 @@
 #     "ios" entry + resolve the native asset source from OPENCODE_OPENTUI_IOS_DYLIB so the
 #     asset collector can stage the prebuilt dylib (there is no npm ios package) and export
 #     the descriptor helper for the port's host resolver check.
-#   * chunk-node-2kafthqr.js / chunk-bun-psrb5060.js (runtime FFI loader): "ios" entry and a
+#   * chunk-node-0d21k9fy.js / chunk-bun-ckdbbp9t.js (runtime FFI loader): "ios" entry and a
 #     defensive platform fallback: an iOS bundle (OPENCODE_IOS=1) whose runtime reports
 #     process.platform === "darwin" (known Node 26 iOS runtime regression) still resolves
 #     ios-arm64; runtimes reporting "ios" take the direct path.
@@ -26,9 +26,9 @@
 #       deps-patch + build + the host resolver check (src/opencode-ios/opentui_ios_asset_check.mjs).
 # Status: static/host verification only; end-to-end TUI load is device-verified separately.
 
-diff --git a/node_modules/@opentui/core/chunk-bun-psrb5060.js b/node_modules/@opentui/core/chunk-bun-psrb5060.js
---- a/node_modules/@opentui/core/chunk-bun-psrb5060.js
-+++ b/node_modules/@opentui/core/chunk-bun-psrb5060.js
+diff --git a/node_modules/@opentui/core/chunk-bun-ckdbbp9t.js b/node_modules/@opentui/core/chunk-bun-ckdbbp9t.js
+--- a/node_modules/@opentui/core/chunk-bun-ckdbbp9t.js
++++ b/node_modules/@opentui/core/chunk-bun-ckdbbp9t.js
 @@ -5980,7 +5980,8 @@
  var NATIVE_FILE_NAMES = {
    darwin: "libopentui.dylib",
@@ -48,9 +48,9 @@ diff --git a/node_modules/@opentui/core/chunk-bun-psrb5060.js b/node_modules/@op
      arch: process.arch,
      ...process.platform === "linux" && libc === "musl" ? { libc } : {}
    };
-diff --git a/node_modules/@opentui/core/chunk-node-2kafthqr.js b/node_modules/@opentui/core/chunk-node-2kafthqr.js
---- a/node_modules/@opentui/core/chunk-node-2kafthqr.js
-+++ b/node_modules/@opentui/core/chunk-node-2kafthqr.js
+diff --git a/node_modules/@opentui/core/chunk-node-0d21k9fy.js b/node_modules/@opentui/core/chunk-node-0d21k9fy.js
+--- a/node_modules/@opentui/core/chunk-node-0d21k9fy.js
++++ b/node_modules/@opentui/core/chunk-node-0d21k9fy.js
 @@ -5990,7 +5990,8 @@
  var NATIVE_FILE_NAMES = {
    darwin: "libopentui.dylib",
