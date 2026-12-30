@@ -33,10 +33,16 @@ def convert(source, output, pins):
     package = fields["Package"]
     if fields["Architecture"] != "iphoneos-arm64" or package not in ("opencode", "node26"):
         raise ValueError("Expected a rootless OpenCode or node26 package")
+    expected_version = pins["node_package_version" if package == "node26" else "opencode_version"]
+    if fields.get("Version") != expected_version:
+        raise ValueError(f"Unexpected {package} version")
     if package == "node26":
         if sha256(source.read_bytes()) != pins["node_package_sha256"]:
             raise ValueError("Unexpected node26 package")
     else:
+        dependency = f"firmware (>= 15.0), node26 (= {pins['node_package_version']})"
+        if fields.get("Depends") != dependency:
+            raise ValueError("Unexpected OpenCode runtime dependency")
         for name, key in (("opencode.mjs", "cli_sha256"),
                           ("assets/@opentui/core-ios-arm64/libopentui.dylib", "renderer_sha256")):
             if sha256(files["var/jb/usr/lib/opencode/cli/" + name][0]) != pins[key]:

@@ -47,6 +47,13 @@ def main():
     mjs = (args.cli/'opencode.mjs').read_bytes()
     require(sha256(mjs) == pin['cli_sha256'], 'Pinned CLI SHA')
     require(cli_manifest['variant'] == 'node26', 'CLI variant')
+    require(cli_manifest['upstream']['version'] == pin['opencode_version'].split('-', 1)[0],
+            'CLI upstream version matches Debian version')
+    verification = cli_manifest['verification_status']
+    require(cli_manifest['build']['runtime_node_version'] == manifest['node_version']
+            and verification['host_smoke_required_node_version'] == manifest['node_version']
+            and verification['host_smoke_required_passed'] is True,
+            'CLI passed host smoke on the packaged runtime version')
     require(cli_manifest['bundle']['opencode_mjs']['sha256'] == pin['cli_sha256'], 'CLI manifest identity')
     require(b'Tree-sitter workers are disabled on iPhoneOS' in mjs, 'iOS worker-isolate guard')
     for line in (args.cli/'SHA256SUMS').read_text(encoding='utf-8').splitlines():

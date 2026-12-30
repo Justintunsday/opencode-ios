@@ -2,13 +2,13 @@
 
 Control API 包 ID 为 `ios-control-bridge`，入口为 `iosctl`，实现与技能位于
 `/var/jb/usr/lib/ios-control-bridge`。iOSRemoteBridge 后端与 Computer Use 技能
-位于 `/var/jb/usr/lib/iosremotebridge`。两者可按需安装，不依赖特定模型账号。
+位于 `/var/jb/usr/lib/iosremotebridge-opencode`。两者可按需安装，不依赖特定模型账号。
 
 已有配对时，使用 OpenCode 包内的固定配置入口：
 
 ```sh
 opencode-ios-bridge setup \
-  --bridge-root /var/jb/usr/lib/iosremotebridge \
+  --bridge-root /var/jb/usr/lib/iosremotebridge-opencode \
   --config /absolute/private/client-config.json \
   --opencode-config /actual/server/config/opencode.jsonc \
   --control
