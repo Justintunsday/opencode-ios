@@ -940,7 +940,7 @@ index 7083038..e6a782e 100644
  const resolve = {
    alias: [
      { find: /^solid-js\/store$/, replacement: "solid-js/store/dist/store.js" },
-@@ -125,7 +152,143 @@ const output = (entryFileNames: string, banner?: string) => ({
+@@ -125,7 +152,150 @@ const output = (entryFileNames: string, banner?: string) => ({
    banner,
  })
  
@@ -993,6 +993,13 @@ index 7083038..e6a782e 100644
 +import __ocPath from "node:path"
 +const __filename = __ocFileURLToPath(import.meta.url)
 +const __dirname = __ocPath.dirname(__filename)
++// Bundled ESM dependencies also use import.meta directly on startup.
++import.meta.dirname ??= __dirname
++import.meta.filename ??= __filename
++// The standalone server uses URL.parse, introduced after Node 18.
++globalThis.URL.parse ??= function (input, base) {
++  try { return new URL(input, base) } catch { return null }
++}
 +const require = __cjs_mod__.createRequire(import.meta.url)
 +process.env.OPENCODE_PRELUDE = "opencode-ios-node18-prelude-v1"
 +const __ocAssetRoot =

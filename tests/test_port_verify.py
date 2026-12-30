@@ -14,12 +14,20 @@ import io
 import json
 import re
 import struct
+import sys
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
 
-from packaging.verify import deb_reader, port_verify
+# Match the CLI even when PyPA packaging is installed.
+_original_path = sys.path[:]
+try:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packaging" / "verify"))
+    import deb_reader
+    import port_verify
+finally:
+    sys.path[:] = _original_path
 
 
 def macho_bytes(platform=2, minos=(15, 0, 0), cpu=0x0100000C, filetype=2):
